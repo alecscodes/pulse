@@ -1,6 +1,11 @@
 <?php
 
+use App\Models\Setting;
+use App\Services\Domain\WhoisClient;
+use App\Services\Domain\WhoisParser;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 /*
@@ -16,10 +21,12 @@ use Tests\TestCase;
 
 pest()->extend(TestCase::class)
     ->use(RefreshDatabase::class)
+    ->beforeEach(fn () => Http::preventStrayRequests())
     ->in('Feature');
 
 pest()->extend(TestCase::class)
     ->use(RefreshDatabase::class)
+    ->beforeEach(fn () => Http::preventStrayRequests())
     ->in('Unit');
 
 // Browser tests are automatically detected in tests/Browser/ directory
@@ -50,7 +57,85 @@ expect()->extend('toBeOne', function () {
 |
 */
 
-function something()
+/**
+ * Answer WHOIS queries from the given map instead of port 43. Unknown servers cannot be reached.
+ *
+ * @param  array<string, string>  $answers  answer per server, or per "server query"
+ */
+function fakeWhois(array $answers = []): void
 {
-    // ..
+    app()->instance(WhoisClient::class, new class($answers) extends WhoisClient
+    {
+        /**
+         * @param  array<string, string>  $answers
+         */
+        public function __construct(private array $answers)
+        {
+            parent::__construct(new WhoisParser);
+        }
+
+        protected function query(string $server, string $query): string
+        {
+            return $this->answers["{$server} {$query}"]
+                ?? $this->answers[$server]
+                ?? throw new RuntimeException("Could not connect to the WHOIS server {$server}");
+        }
+    });
+}
+
+/**
+ * Answer RDAP lookups with the given events and statuses, for every top-level domain listed.
+ *
+ * @param  array<string, array<string, mixed>|int>  $domains  RDAP answer or HTTP status per domain
+ */
+function fakeRdap(array $domains): void
+{
+    $tlds = array_values(array_unique(array_map(fn (string $domain) => Str::afterLast($domain, '.'), array_keys($domains))));
+
+    Http::fake([
+        'data.iana.org/rdap/dns.json' => Http::response(['services' => [[$tlds, ['https://rdap.test/']]]]),
+        ...collect($domains)->mapWithKeys(fn (array|int $answer, string $domain) => [
+            "rdap.test/domain/{$domain}" => is_int($answer) ? Http::response('', $answer) : Http::response($answer),
+        ])->all(),
+    ]);
+}
+
+/**
+ * An RDAP answer for a domain that expires at the given date.
+ *
+ * @param  list<string>  $status
+ * @return array<string, mixed>
+ */
+function rdapAnswer(?string $expiresAt, array $status = ['active']): array
+{
+    return [
+        'objectClassName' => 'domain',
+        'status' => $status,
+        'events' => [
+            ['eventAction' => 'registration', 'eventDate' => '2001-01-01T00:00:00Z'],
+            ...($expiresAt === null ? [] : [['eventAction' => 'expiration', 'eventDate' => $expiresAt]]),
+        ],
+    ];
+}
+
+/**
+ * Store Telegram credentials.
+ */
+function configureTelegram(): void
+{
+    Setting::set('telegram_bot_token', 'test-token');
+    Setting::set('telegram_chat_id', 'test-chat-id');
+}
+
+/**
+ * The texts sent to Telegram so far.
+ *
+ * @return list<string>
+ */
+function telegramMessages(): array
+{
+    return Http::recorded(fn ($request) => str_contains($request->url(), 'api.telegram.org'))
+        ->map(fn (array $pair) => $pair[0]['text'])
+        ->values()
+        ->all();
 }

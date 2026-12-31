@@ -5,34 +5,77 @@ namespace App\Services;
 use App\Models\Monitor;
 use App\Models\MonitorDowntime;
 use App\Models\Setting;
-use Carbon\Carbon;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+use Throwable;
 
 class TelegramNotificationService
 {
+    private const int TIMEOUT = 10;
+
+    private const array RETRY_DELAYS = [500, 2000];
+
+    public function isConfigured(): bool
+    {
+        return filled(Setting::get('telegram_bot_token')) && filled(Setting::get('telegram_chat_id'));
+    }
+
     /**
-     * Send a notification to Telegram.
+     * Send a message to the configured chat. Dynamic text must be escaped with e(), Telegram rejects
+     * messages with invalid HTML.
      */
     public function sendNotification(string $message): bool
     {
-        $botToken = Setting::get('telegram_bot_token');
-        $chatId = Setting::get('telegram_chat_id');
-
-        if (! $botToken || ! $chatId) {
+        if (! $this->isConfigured()) {
             return false;
         }
 
+        return $this->send($message, Setting::get('telegram_bot_token'), Setting::get('telegram_chat_id'));
+    }
+
+    /**
+     * Send a message with explicit credentials, without storing them.
+     */
+    public function send(string $message, string $botToken, string $chatId): bool
+    {
         try {
-            $response = Http::post("https://api.telegram.org/bot{$botToken}/sendMessage", [
-                'chat_id' => $chatId,
-                'text' => $message,
-                'parse_mode' => 'HTML',
-            ]);
+            $response = Http::connectTimeout(5)
+                ->timeout(self::TIMEOUT)
+                ->retry(self::RETRY_DELAYS, when: $this->isTemporary(...), throw: false)
+                ->post("https://api.telegram.org/bot{$botToken}/sendMessage", [
+                    'chat_id' => $chatId,
+                    'text' => $message,
+                    'parse_mode' => 'HTML',
+                    'link_preview_options' => ['is_disabled' => true],
+                ]);
+        } catch (ConnectionException) {
+            // The exception message holds the URL, and with it the bot token.
+            $this->logFailure('Could not connect to Telegram');
 
-            return $response->successful();
-        } catch (\Exception $e) {
             return false;
         }
+
+        if (! $response->successful()) {
+            $this->logFailure($response->json('description') ?? "HTTP {$response->status()}");
+        }
+
+        return $response->successful();
+    }
+
+    private function isTemporary(Throwable $exception): bool
+    {
+        return $exception instanceof ConnectionException
+            || ($exception instanceof RequestException && ($exception->response->serverError() || $exception->response->tooManyRequests()));
+    }
+
+    private function logFailure(string $error): void
+    {
+        Log::channel('database')->error('Telegram notification failed', [
+            'category' => 'system',
+            'error' => $error,
+        ]);
     }
 
     /**
@@ -40,22 +83,7 @@ class TelegramNotificationService
      */
     public function sendMonitorDownNotification(Monitor $monitor): bool
     {
-        $target = $monitor->type === 'ip' ? 'IP' : 'website';
-        $message = "⚠️ The {$target} {$monitor->url} appears to be down.";
-
-        return $this->sendNotification($message);
-    }
-
-    /**
-     * Send a monitor recovery notification.
-     */
-    public function sendMonitorRecoveryNotification(Monitor $monitor, MonitorDowntime $downtime): bool
-    {
-        $duration = $this->formatDurationAsTime($downtime->duration_seconds ?? 0);
-        $target = $monitor->type === 'ip' ? 'IP' : 'website';
-        $message = "✅ The {$target} {$monitor->url} is back up. ⏰ It was down for approximately {$duration}.";
-
-        return $this->sendNotification($message);
+        return $this->sendNotification("⚠️ The {$this->describe($monitor)} appears to be down.");
     }
 
     /**
@@ -63,128 +91,41 @@ class TelegramNotificationService
      */
     public function sendMonitorStillDownNotification(Monitor $monitor, MonitorDowntime $downtime): bool
     {
-        $duration = $this->formatDurationAsTime((int) $downtime->started_at->diffInSeconds(now()));
-        $target = $monitor->type === 'ip' ? 'IP' : 'website';
-        $message = "⚠️ The {$target} {$monitor->url} is still down. ⏰ It has been down for approximately {$duration}.";
+        $duration = $this->formatDuration((int) $downtime->started_at->diffInSeconds(now()));
 
-        return $this->sendNotification($message);
+        return $this->sendNotification("⚠️ The {$this->describe($monitor)} is still down. ⏰ It has been down for approximately {$duration}.");
     }
 
     /**
-     * Format duration in seconds to human-readable format.
+     * Send a monitor recovery notification.
      */
-    protected function formatDuration(int $seconds): string
+    public function sendMonitorRecoveryNotification(Monitor $monitor, MonitorDowntime $downtime): bool
     {
-        $hours = floor($seconds / 3600);
-        $minutes = floor(($seconds % 3600) / 60);
-        $secs = $seconds % 60;
+        return $this->sendNotification($this->recoveryMessage($monitor, $downtime));
+    }
 
-        $parts = [];
+    /**
+     * The message for a monitor that came back up.
+     */
+    public function recoveryMessage(Monitor $monitor, MonitorDowntime $downtime): string
+    {
+        $duration = $this->formatDuration($downtime->duration_seconds ?? 0);
 
-        if ($hours > 0) {
-            $parts[] = "{$hours}h";
-        }
+        return "✅ The {$this->describe($monitor)} is back up. ⏰ It was down for approximately {$duration}.";
+    }
 
-        if ($minutes > 0) {
-            $parts[] = "{$minutes}m";
-        }
-
-        if ($secs > 0 || empty($parts)) {
-            $parts[] = "{$secs}s";
-        }
-
-        return implode(' ', $parts);
+    private function describe(Monitor $monitor): string
+    {
+        return ($monitor->type === 'ip' ? 'IP ' : 'website ').e($monitor->url);
     }
 
     /**
      * Format duration in seconds to HH:MM:SS format.
      */
-    protected function formatDurationAsTime(int $seconds): string
+    private function formatDuration(int $seconds): string
     {
         $seconds = abs($seconds);
-        $hours = floor($seconds / 3600);
-        $minutes = floor(($seconds % 3600) / 60);
-        $secs = $seconds % 60;
 
-        return sprintf('%02d:%02d:%02d', $hours, $minutes, $secs);
-    }
-
-    /**
-     * Send an SSL certificate expiring notification.
-     *
-     * @param  array{valid: bool, issuer: string|null, valid_from: Carbon|null, valid_to: Carbon|null, days_until_expiration: int|null, error_message: string|null}  $sslResult
-     */
-    public function sendSslExpiringNotification(Monitor $monitor, array $sslResult): bool
-    {
-        $days = $sslResult['days_until_expiration'] ?? 0;
-        $expiryDate = $sslResult['valid_to']?->format('Y-m-d') ?? 'Unknown';
-        $issuer = $sslResult['issuer'] ?? 'Unknown';
-
-        $message = "🔒 SSL Certificate Expiring Soon\n\n"
-            ."<b>Monitor:</b> {$monitor->name}\n"
-            ."<b>URL:</b> {$monitor->url}\n"
-            ."<b>Days until expiration:</b> {$days}\n"
-            ."<b>Expires on:</b> {$expiryDate}\n"
-            ."<b>Issuer:</b> {$issuer}";
-
-        return $this->sendNotification($message);
-    }
-
-    /**
-     * Send an SSL certificate expired notification.
-     *
-     * @param  array{valid: bool, issuer: string|null, valid_from: Carbon|null, valid_to: Carbon|null, days_until_expiration: int|null, error_message: string|null}  $sslResult
-     */
-    public function sendSslExpiredNotification(Monitor $monitor, array $sslResult): bool
-    {
-        $error = $sslResult['error_message'] ?? 'Certificate is invalid or expired';
-        $expiryDate = $sslResult['valid_to']?->format('Y-m-d') ?? 'Unknown';
-        $issuer = $sslResult['issuer'] ?? 'Unknown';
-
-        $message = "🚨 SSL Certificate Expired or Invalid\n\n"
-            ."<b>Monitor:</b> {$monitor->name}\n"
-            ."<b>URL:</b> {$monitor->url}\n"
-            ."<b>Error:</b> {$error}\n"
-            ."<b>Expired on:</b> {$expiryDate}\n"
-            ."<b>Issuer:</b> {$issuer}";
-
-        return $this->sendNotification($message);
-    }
-
-    /**
-     * Send a domain expiring notification.
-     *
-     * @param  array{expires_at: Carbon|null, days_until_expiration: int|null, error_message: string|null}  $domainResult
-     */
-    public function sendDomainExpiringNotification(Monitor $monitor, array $domainResult): bool
-    {
-        $days = $domainResult['days_until_expiration'] ?? 0;
-        $expiryDate = $domainResult['expires_at']?->format('Y-m-d') ?? 'Unknown';
-
-        $message = "🌐 Domain Expiring Soon\n\n"
-            ."<b>Monitor:</b> {$monitor->name}\n"
-            ."<b>URL:</b> {$monitor->url}\n"
-            ."<b>Days until expiration:</b> {$days}\n"
-            ."<b>Expires on:</b> {$expiryDate}";
-
-        return $this->sendNotification($message);
-    }
-
-    /**
-     * Send a domain expired notification.
-     *
-     * @param  array{expires_at: Carbon|null, days_until_expiration: int|null, error_message: string|null}  $domainResult
-     */
-    public function sendDomainExpiredNotification(Monitor $monitor, array $domainResult): bool
-    {
-        $expiryDate = $domainResult['expires_at']?->format('Y-m-d') ?? 'Unknown';
-
-        $message = "🚨 Domain Expired\n\n"
-            ."<b>Monitor:</b> {$monitor->name}\n"
-            ."<b>URL:</b> {$monitor->url}\n"
-            ."<b>Expired on:</b> {$expiryDate}\n"
-            .'⚠️ <b>Action required:</b> Renew domain immediately!';
-
-        return $this->sendNotification($message);
+        return sprintf('%02d:%02d:%02d', intdiv($seconds, 3600), intdiv($seconds % 3600, 60), $seconds % 60);
     }
 }
