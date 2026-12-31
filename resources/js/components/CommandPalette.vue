@@ -59,8 +59,8 @@ const visitCommand = ({ title, href, note }: NavItem): Command => ({
 
 /** What can be done with the monitor whose page is open. */
 const currentMonitorCommands = computed<Command[]>(() => {
-    const monitor = page.props.watchlist.find(({ id }) =>
-        [show.url(id), edit.url(id)].includes(page.url),
+    const monitor = page.props.watchlist.find(
+        ({ id }) => show.url(id) === page.url,
     );
 
     if (monitor === undefined) {

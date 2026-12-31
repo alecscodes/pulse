@@ -7,6 +7,7 @@ use App\Models\Monitor;
 use App\Models\Setting;
 use App\Models\User;
 use App\Services\ExpiryDigestService;
+use App\Services\TelegramNotificationService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Inertia\Middleware;
@@ -52,14 +53,16 @@ class HandleInertiaRequests extends Middleware
             'flash' => [
                 'updateResult' => $request->session()->get('updateResult'),
             ],
-            // The user's monitors, for the menu and the command palette on every page.
             'watchlist' => fn () => $request->user() === null ? [] : $this->watchlist($request->user()),
-            'digestHour' => $request->user()?->is_admin ? ExpiryDigestService::hour() : null,
+            'digestHour' => $request->user()?->is_admin && app(TelegramNotificationService::class)->isConfigured()
+                ? ExpiryDigestService::hour()
+                : null,
         ];
     }
 
     /**
-     * Get the name and status of every monitor of the user, the ones that are down first.
+     * Get the name and status of every monitor of the user, the ones that are down first. The menu and the command
+     * palette show them on every page.
      *
      * @return Collection<int, array{id: int, name: string, status: MonitorStatus}>
      */

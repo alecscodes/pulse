@@ -9,6 +9,7 @@ import {
     DropdownMenuItem,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { useRefresh } from '@/composables/useRefresh';
 import {
     describeCertificate,
     describeDomain,
@@ -19,12 +20,13 @@ import {
 } from '@/lib/monitors';
 import { create, destroy, edit } from '@/routes/monitors';
 import { update as updateActive } from '@/routes/monitors/active';
-import { Head, Link, router, usePoll } from '@inertiajs/vue3';
+import { Head, Link, router } from '@inertiajs/vue3';
 import { MoreHorizontal, Plus } from 'lucide-vue-next';
 import { computed, ref } from 'vue';
 
 interface Monitor extends MonitorSummary, ListedMonitor {
     last_checked_at: string | null;
+    /** Null when the last check failed. */
     response_time: number | null;
     last_downtime_at: string | null;
 }
@@ -35,7 +37,7 @@ interface Props {
 
 const props = defineProps<Props>();
 
-usePoll(60_000, { only: ['monitors'] });
+useRefresh(['monitors']);
 
 type FilterName = 'All' | 'Down' | 'Up' | 'Not checked';
 
@@ -60,7 +62,7 @@ const details = (monitor: Monitor): string[] => {
 
     return [
         `Every ${formatDuration(monitor.check_interval)}`,
-        monitor.status === 'up' ? `${monitor.response_time} ms` : null,
+        monitor.response_time === null ? null : `${monitor.response_time} ms`,
         monitor.last_checked_at === null
             ? null
             : `Checked at ${formatTime(monitor.last_checked_at)}`,

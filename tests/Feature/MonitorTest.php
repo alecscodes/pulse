@@ -292,6 +292,23 @@ test('pausing a monitor or changing its address ends the open downtime without a
     'moved' => [['url' => 'https://example.org']],
 ]);
 
+test('the update ends downtimes that were left open by paused monitors', function () {
+    $this->travelTo('2026-09-30 12:00');
+    $paused = Monitor::factory()->create(['is_active' => false]);
+    $checked = MonitorDowntime::factory()->create(['monitor_id' => $paused->id, 'started_at' => '2026-09-20 10:00']);
+    MonitorCheck::factory()->down()->create(['monitor_id' => $paused->id, 'checked_at' => '2026-09-20 10:30']);
+    $unchecked = MonitorDowntime::factory()->create(['monitor_id' => Monitor::factory()->create(['is_active' => false])->id, 'started_at' => '2026-09-21 10:00']);
+    $stillDown = MonitorDowntime::factory()->create(['started_at' => '2026-09-22 10:00']);
+
+    (require database_path('migrations/2026_12_31_000509_end_downtimes_of_paused_monitors.php'))->up();
+
+    expect($checked->refresh()->ended_at->toDateTimeString())->toBe('2026-09-20 10:30:00')
+        ->and($checked->duration_seconds)->toBe(1800)
+        ->and($unchecked->refresh()->ended_at->toDateTimeString())->toBe('2026-09-21 10:00:00')
+        ->and($unchecked->duration_seconds)->toBe(0)
+        ->and($stillDown->refresh()->ended_at)->toBeNull();
+});
+
 test('renaming a monitor leaves its downtime open', function () {
     $user = User::factory()->create();
     $monitor = Monitor::factory()->create(['user_id' => $user->id, 'type' => 'website', 'url' => 'https://example.com']);
@@ -430,7 +447,7 @@ function completeMonitor(): Monitor
     ]);
     MonitorCheck::factory()->up()->create(['monitor_id' => $monitor->id, 'response_time' => 142, 'checked_at' => '2026-09-30 11:56']);
     MonitorCheck::factory()->create([
-        'monitor_id' => $monitor->id, 'status' => 'down', 'response_time' => null, 'status_code' => 503,
+        'monitor_id' => $monitor->id, 'status' => 'down', 'response_time' => 30000, 'status_code' => 503,
         'error_message' => 'HTTP 503', 'response_body' => 'Private page', 'checked_at' => '2026-09-30 11:58',
     ]);
     MonitorDowntime::factory()->create(['monitor_id' => $monitor->id, 'started_at' => '2026-09-20 10:00', 'ended_at' => '2026-09-20 10:30', 'duration_seconds' => 1800]);
@@ -503,7 +520,7 @@ test('the monitor page shows its settings, checks and downtimes', function () {
             'last_response_time' => 142,
             'recent_downtimes_count' => 1,
             'checks' => [
-                ['id' => $failure->id, 'status' => 'down', 'response_time' => null, 'status_code' => 503, 'error_message' => 'HTTP 503', 'checked_at' => '2026-09-30T11:58:00.000000Z'],
+                ['id' => $failure->id, 'status' => 'down', 'response_time' => 30000, 'status_code' => 503, 'error_message' => 'HTTP 503', 'checked_at' => '2026-09-30T11:58:00.000000Z'],
                 ['id' => $answer->id, 'status' => 'up', 'response_time' => 142, 'status_code' => 200, 'error_message' => null, 'checked_at' => '2026-09-30T11:56:00.000000Z'],
             ],
             'downtimes' => [
@@ -607,6 +624,25 @@ test('uptime counts only the days with checks and is rounded down', function () 
         ->where('monitor.recent_downtimes_count', 1)
         ->has('monitor.daily_status', 90)
         ->where('monitor.daily_status.48', ['date' => '2026-08-20', 'status' => 'down']));
+});
+
+test('the history covers the last 30 days, today included', function () {
+    $this->travelTo('2026-09-30 12:00');
+    $monitor = Monitor::factory()->create(['created_at' => '2026-08-01']);
+    MonitorDowntime::factory()->create(['monitor_id' => $monitor->id, 'started_at' => '2026-08-31 00:00', 'ended_at' => '2026-08-31 23:00']);
+    MonitorDowntime::factory()->create(['monitor_id' => $monitor->id, 'started_at' => '2026-09-01 00:00', 'ended_at' => '2026-09-01 06:00']);
+
+    foreach (['2026-08-31', '2026-09-01'] as $date) {
+        MonitorDailyStat::create(['monitor_id' => $monitor->id, 'date' => $date, 'checks_count' => 10, 'failed_checks_count' => 0, 'response_time_total' => 100]);
+    }
+
+    actingAs($monitor->user)->get(route('monitors.index'))->assertInertia(fn (Assert $page) => $page
+        ->where('monitors.0.uptime', 75)
+        ->where('monitors.0.daily_status.0', ['date' => '2026-09-01', 'status' => 'down']));
+    actingAs($monitor->user)->get(route('monitors.show', $monitor))->assertInertia(fn (Assert $page) => $page
+        ->where('monitor.uptime', 75)
+        ->where('monitor.daily_status.0.date', '2026-07-03')
+        ->where('monitor.daily_status.59', ['date' => '2026-08-31', 'status' => 'down']));
 });
 
 test('uptime starts when the monitor was added and follows an open downtime', function () {

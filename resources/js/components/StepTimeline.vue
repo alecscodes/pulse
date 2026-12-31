@@ -58,7 +58,7 @@ const formatClock = (at: string): string =>
             <ol>
                 <li
                     v-for="(step, index) in day.steps"
-                    :key="index"
+                    :key="`${step.at} ${index}`"
                     class="group grid grid-cols-[1.75rem_1fr] gap-x-4 sm:grid-cols-[6.5rem_1.75rem_1fr]"
                 >
                     <time

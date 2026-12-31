@@ -4,6 +4,7 @@ import MonitorRow, { type ListedMonitor } from '@/components/MonitorRow.vue';
 import ResponseChart from '@/components/ResponseChart.vue';
 import TextLink from '@/components/TextLink.vue';
 import { Button } from '@/components/ui/button';
+import { useRefresh } from '@/composables/useRefresh';
 import {
     daysTone,
     describeDaysLeft,
@@ -13,7 +14,7 @@ import {
     type ResponseTime,
 } from '@/lib/monitors';
 import { create, index as monitorsIndex, show } from '@/routes/monitors';
-import { Head, Link, usePoll } from '@inertiajs/vue3';
+import { Head, Link } from '@inertiajs/vue3';
 import { computed } from 'vue';
 
 interface Stats {
@@ -53,11 +54,9 @@ interface Props {
 
 const props = defineProps<Props>();
 
-usePoll(60_000, {
-    only: ['stats', 'monitors', 'renewals', 'recentDowntimes'],
-});
+useRefresh(['stats', 'monitors', 'renewals', 'recentDowntimes']);
 // The chart reads a day of checks, and gets a new point every ten minutes.
-usePoll(600_000, { only: ['responseTimes'] });
+useRefresh(['responseTimes'], 10);
 
 const LONG_HEADLINE = 60;
 

@@ -79,6 +79,11 @@ class MonitorStatusService
         $startedAt = now();
         $result = $this->checkService->checkMonitor($monitor);
 
+        // It can be paused or deleted while the check still waits for an answer.
+        if (Monitor::active()->whereKey($monitor->id)->doesntExist()) {
+            return null;
+        }
+
         if ($result['status'] === 'up') {
             $this->checkService->createCheck($monitor, $result);
             $this->handleMonitorUp($monitor);

@@ -8,7 +8,7 @@ import { toUrl } from '@/lib/utils';
 import { dashboard } from '@/routes';
 import { create, index as monitorsIndex } from '@/routes/monitors';
 import type { NavItem } from '@/types';
-import { Link, usePage, usePoll } from '@inertiajs/vue3';
+import { Link, usePage } from '@inertiajs/vue3';
 import { Menu, Plus, Search } from 'lucide-vue-next';
 import { computed, ref } from 'vue';
 
@@ -19,8 +19,6 @@ const { downCount, sections } = useNavigation();
 
 const isContentsOpen = ref(false);
 const isPaletteOpen = ref(false);
-
-usePoll(60_000, { only: ['watchlist'] });
 
 const pulse = computed(() => {
     const total = page.props.watchlist.length;

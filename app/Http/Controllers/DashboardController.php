@@ -23,14 +23,19 @@ class DashboardController extends Controller
     private const int LISTED_DOWNTIMES = 5;
 
     /**
-     * Display the dashboard.
+     * Display the dashboard. The latest downtime is its headline, so that monitor comes first.
+     * The monitors are read once, and only when a prop that needs them is asked for.
      */
     public function index(): Response
     {
+        $loaded = null;
+        $monitors = function () use (&$loaded) {
+            return $loaded ??= $this->monitors();
+        };
+
         return Inertia::render('Dashboard', [
-            'stats' => fn () => $this->stats($this->monitors()),
-            // The latest downtime is the headline, so it comes first.
-            'monitors' => fn () => $this->monitors()
+            'stats' => fn () => $this->stats($monitors()),
+            'monitors' => fn () => $monitors()
                 ->sortByDesc(fn (Monitor $monitor) => $monitor->currentDowntime?->started_at)
                 ->take(self::LISTED_MONITORS)
                 ->map(fn (Monitor $monitor) => [
@@ -43,8 +48,8 @@ class DashboardController extends Controller
                 ])
                 ->values()
                 ->all(),
-            'renewals' => fn () => $this->renewals($this->monitors()->where('is_active', true)),
-            'recentDowntimes' => fn () => $this->recentDowntimes($this->monitors()),
+            'renewals' => fn () => $this->renewals($monitors()->where('is_active', true)),
+            'recentDowntimes' => fn () => $this->recentDowntimes($monitors()),
             'responseTimes' => Inertia::defer(fn () => MonitorCheck::responseTimes(
                 Monitor::where('user_id', auth()->id())->pluck('id')->all(),
             )),
@@ -52,21 +57,21 @@ class DashboardController extends Controller
     }
 
     /**
-     * Get the monitors of the user. Read once, and only when a prop that needs them is asked for.
+     * Get the monitors of the user, with what the props need.
      *
      * @return Collection<int, Monitor>
      */
     private function monitors(): Collection
     {
-        return once(fn () => Monitor::where('user_id', auth()->id())
+        return Monitor::where('user_id', auth()->id())
             ->withLatestCheck()
             ->with([...Monitor::history(self::HISTORY_DAYS), 'currentDowntime'])
             ->latest()
-            ->get());
+            ->get();
     }
 
     /**
-     * Count the monitors by status, and get their average uptime.
+     * Count the monitors by status, and get their average uptime, rounded down like the uptime of each.
      *
      * @param  Collection<int, Monitor>  $monitors
      * @return array<string, int|float|null>
@@ -82,22 +87,21 @@ class DashboardController extends Controller
             'down_monitors' => $byStatus->get(MonitorStatus::Down->value, 0),
             'paused_monitors' => $byStatus->get(MonitorStatus::Paused->value, 0),
             'pending_monitors' => $byStatus->get(MonitorStatus::Pending->value, 0),
-            'uptime' => $uptime === null ? null : round($uptime, 2),
+            'uptime' => $uptime === null ? null : floor(round($uptime * 100, 4)) / 100,
         ];
     }
 
     /**
-     * Get the domains and certificates that expire next. The days are null, and first, for a certificate that is not valid.
+     * Get the domains and certificates that expire next. The days are null, and first, for a certificate that is not
+     * valid. Several monitors can watch the same one, which is then listed once with its nearest date.
      *
      * @param  Collection<int, Monitor>  $monitors
      * @return array<int, array{monitor_id: int, type: string, name: string, days: int|null}>
      */
     private function renewals(Collection $monitors): array
     {
-        // Several monitors can watch the same domain, which expires only once.
         $domains = $monitors
             ->whereNotNull('domain_expires_at')
-            ->unique(fn (Monitor $monitor) => $monitor->domain_name ?? $monitor->id)
             ->toBase()
             ->map(fn (Monitor $monitor) => [
                 'monitor_id' => $monitor->id,
@@ -109,7 +113,6 @@ class DashboardController extends Controller
 
         $certificates = $monitors
             ->whereNotNull('ssl_expires_at')
-            ->unique(fn (Monitor $monitor) => parse_url($monitor->url, PHP_URL_HOST))
             ->toBase()
             ->map(fn (Monitor $monitor) => [
                 'monitor_id' => $monitor->id,
@@ -118,11 +121,17 @@ class DashboardController extends Controller
                 'days' => $monitor->ssl_status === SslStatus::Invalid ? null : (int) $monitor->ssl_days_until_expiration,
             ]);
 
-        return $domains->concat($certificates)->sortBy('days')->take(self::LISTED_RENEWALS)->values()->all();
+        return $domains
+            ->concat($certificates)
+            ->sortBy('days')
+            ->unique(fn (array $renewal) => "{$renewal['type']} {$renewal['name']}")
+            ->take(self::LISTED_RENEWALS)
+            ->values()
+            ->all();
     }
 
     /**
-     * Get the downtimes that started or ended in the last 24 hours, the latest first.
+     * Get the downtimes of the last 24 hours, the latest first.
      *
      * @param  Collection<int, Monitor>  $monitors
      * @return array<int, array<string, mixed>>
@@ -132,7 +141,7 @@ class DashboardController extends Controller
         return $monitors
             ->toBase()
             ->flatMap(fn (Monitor $monitor) => $monitor->downtimes
-                ->filter(fn (MonitorDowntime $downtime) => ($downtime->ended_at ?? $downtime->started_at) >= now()->subDay())
+                ->filter(fn (MonitorDowntime $downtime) => ($downtime->ended_at ?? now()) >= now()->subDay())
                 ->map(fn (MonitorDowntime $downtime) => [
                     ...$downtime->only(['id', 'started_at', 'ended_at', 'duration_seconds']),
                     'monitor_id' => $monitor->id,

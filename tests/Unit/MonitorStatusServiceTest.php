@@ -8,6 +8,7 @@ use App\Models\MonitorCheck;
 use App\Models\MonitorDowntime;
 use App\Services\MonitorStatusService;
 use App\Services\NextCheck;
+use Illuminate\Http\Client\Factory;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Sleep;
@@ -192,6 +193,52 @@ test('the job ignores monitors that were deleted or paused', function () {
     CheckMonitorJob::dispatchSync(999);
 
     expect(MonitorCheck::count())->toBe(0);
+});
+
+test('a monitor is due shortly before its interval has passed, or every minute', function (int $interval, int $secondsAgo, int $queued) {
+    Queue::fake();
+    $this->monitor->update(['check_interval' => $interval]);
+    MonitorCheck::factory()->up()->create(['monitor_id' => $this->monitor->id, 'checked_at' => now()->subSeconds($secondsAgo)]);
+
+    expect($this->service->dispatchDueChecks())->toBe($queued);
+    Queue::assertPushed(CheckMonitorJob::class, $queued);
+})->with([
+    'every minute' => [60, 1, 1],
+    'a little over a minute' => [61, 40, 0],
+    'too early' => [300, 289, 0],
+    'within the tolerance' => [300, 290, 1],
+]);
+
+test('the longer a monitor is down, the less often it is checked', function (int $secondsDown, int $delay) {
+    MonitorDowntime::factory()->create(['monitor_id' => $this->monitor->id, 'started_at' => now()->subSeconds($secondsDown)]);
+
+    expect($this->service->check($this->monitor)->delay)->toBe($delay);
+})->with([[299, 5], [300, 15], [3599, 15], [3600, 45]]);
+
+test('the start and the end of a downtime are logged', function () {
+    confirmFailure();
+    $this->siteStatus = 200;
+    $this->travelTo('2026-09-23 03:10');
+    $this->service->check($this->monitor);
+
+    $logged = fn (string $message) => Log::where('message', $message)->sole()->only(['level', 'category', 'context']);
+    $monitor = ['monitor_id' => $this->monitor->id, 'monitor_name' => $this->monitor->name];
+
+    expect($logged('Monitor downtime started'))->toEqual(['level' => 'error', 'category' => 'monitor', 'context' => [...$monitor, 'started_at' => '2026-09-23T03:00:00+00:00', 'error' => MonitorCheck::where('status', 'down')->first()->error_message]])
+        ->and($logged('Monitor recovered'))->toEqual(['level' => 'info', 'category' => 'monitor', 'context' => [...$monitor, 'duration_seconds' => 600]]);
+});
+
+test('a monitor that is paused while it is checked does not go down', function () {
+    Http::swap(app(Factory::class));
+    Http::fake(function () {
+        $this->monitor->newQuery()->whereKey($this->monitor->id)->update(['is_active' => false]);
+
+        return Http::response('Body', 500);
+    });
+
+    expect($this->service->check($this->monitor, 3, now()))->toBeNull()
+        ->and(MonitorCheck::count())->toBe(0)
+        ->and(MonitorDowntime::count())->toBe(0);
 });
 
 test('the job may run longer than the slowest check but not longer than retry_after', function () {

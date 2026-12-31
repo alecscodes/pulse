@@ -5,6 +5,7 @@ import ResponseChart from '@/components/ResponseChart.vue';
 import StepTimeline from '@/components/StepTimeline.vue';
 import { Button } from '@/components/ui/button';
 import UptimeBar from '@/components/UptimeBar.vue';
+import { useRefresh } from '@/composables/useRefresh';
 import {
     describeCertificate,
     describeDomain,
@@ -19,7 +20,7 @@ import {
 } from '@/lib/monitors';
 import { destroy, edit, index as monitorsIndex, show } from '@/routes/monitors';
 import { update as updateActive } from '@/routes/monitors/active';
-import { Head, Link, router, usePoll } from '@inertiajs/vue3';
+import { Head, Link, router } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
 
 interface Check {
@@ -80,7 +81,7 @@ defineOptions({
     }),
 });
 
-usePoll(60_000, { only: ['monitor', 'lastDowntime', 'responseTimes'] });
+useRefresh(['monitor', 'lastDowntime', 'responseTimes']);
 
 const DOWNTIMES_PER_PAGE = 10;
 
@@ -391,7 +392,7 @@ const deleteMonitor = (): void => {
         </div>
 
         <section v-if="monitor.downtimes.length > 0">
-            <HeadingSmall title="Every downtime" />
+            <HeadingSmall title="Latest downtimes" />
             <ul class="divide-y divide-border">
                 <li
                     v-for="downtime in listedDowntimes"

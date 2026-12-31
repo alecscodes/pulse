@@ -39,7 +39,7 @@ class MonitorController extends Controller
                 ->map(fn (Monitor $monitor) => [
                     ...$this->summary($monitor),
                     'last_checked_at' => $monitor->latestCheck?->checked_at->toISOString(),
-                    'response_time' => $monitor->latestCheck?->response_time,
+                    'response_time' => $monitor->latestCheck?->status === 'up' ? $monitor->latestCheck->response_time : null,
                     'error_message' => $monitor->latestCheck?->error_message,
                     'last_downtime_at' => $monitor->downtimes->max('ended_at')?->toISOString(),
                     'down_since' => $monitor->currentDowntime?->started_at->toISOString(),

@@ -54,9 +54,16 @@ test('the latest downtime comes first, with its error', function () {
 
     $this->actingAs($user)->get(route('dashboard'))->assertInertia(fn (Assert $page) => $page
         ->has('monitors', 6)
-        ->where('monitors.0.name', 'Booking')
-        ->where('monitors.0.error_message', 'HTTP 503')
-        ->where('monitors.0.down_since', '2026-09-30T11:46:00.000000Z')
+        ->has('monitors.0.daily_status', 30)
+        ->where('monitors.0', fn ($shown) => $shown->except('daily_status')->all() === [
+            'id' => $booking->id,
+            'name' => 'Booking',
+            'url' => $booking->url,
+            'status' => 'down',
+            'error_message' => 'HTTP 503',
+            'down_since' => '2026-09-30T11:46:00.000000Z',
+            'uptime' => null,
+        ])
         ->where('monitors.1.name', 'Shop')
         ->where('monitors.2.down_since', null));
 });
@@ -95,6 +102,48 @@ test('a certificate that is not valid comes first among the renewals', function 
         ['monitor_id' => $wrongHost->id, 'type' => 'Certificate', 'name' => 'shop.example.com', 'days' => null],
         ['monitor_id' => $expired->id, 'type' => 'Certificate', 'name' => 'old.example.com', 'days' => -2],
     ]));
+});
+
+test('monitors that share a domain or a host list the nearest date', function () {
+    $this->travelTo('2026-09-30 12:00');
+    $user = User::factory()->create();
+    $soon = Monitor::factory()->create([
+        'user_id' => $user->id, 'url' => 'https://shop.example.de:8443', 'created_at' => '2026-09-01', 'domain_name' => 'example.de',
+        'domain_expires_at' => '2026-10-05', 'ssl_status' => SslStatus::Invalid, 'ssl_expires_at' => '2027-09-01 12:00',
+    ]);
+    Monitor::factory()->create([
+        'user_id' => $user->id, 'url' => 'https://shop.example.de', 'created_at' => '2026-09-02', 'domain_name' => 'example.de',
+        'domain_expires_at' => '2027-07-27', 'ssl_status' => SslStatus::Valid, 'ssl_expires_at' => '2026-12-01 12:00',
+    ]);
+
+    $this->actingAs($user)->get(route('dashboard'))->assertInertia(fn (Assert $page) => $page->where('renewals', [
+        ['monitor_id' => $soon->id, 'type' => 'Certificate', 'name' => 'shop.example.de', 'days' => null],
+        ['monitor_id' => $soon->id, 'type' => 'Domain', 'name' => 'example.de', 'days' => 5],
+    ]));
+});
+
+test('a downtime that has lasted for days is still listed', function () {
+    $this->travelTo('2026-09-30 12:00');
+    $monitor = Monitor::factory()->create();
+    $downtime = MonitorDowntime::factory()->create(['monitor_id' => $monitor->id, 'started_at' => '2026-09-27 12:00']);
+
+    $this->actingAs($monitor->user)->get(route('dashboard'))->assertInertia(fn (Assert $page) => $page
+        ->has('recentDowntimes', 1)
+        ->where('recentDowntimes.0.id', $downtime->id));
+});
+
+test('the average uptime is rounded down, so a downtime never reads as 100%', function () {
+    $this->travelTo('2026-09-30 00:00');
+    $user = User::factory()->create();
+    $monitors = Monitor::factory()->count(3)->create(['user_id' => $user->id, 'created_at' => '2026-09-01']);
+
+    foreach ($monitors as $monitor) {
+        MonitorDailyStat::create(['monitor_id' => $monitor->id, 'date' => '2026-09-29', 'checks_count' => 10, 'failed_checks_count' => 0, 'response_time_total' => 100]);
+    }
+
+    MonitorDowntime::factory()->create(['monitor_id' => $monitors[0]->id, 'started_at' => '2026-09-29 10:00:00', 'ended_at' => '2026-09-29 10:00:05']);
+
+    $this->actingAs($user)->get(route('dashboard'))->assertInertia(fn (Assert $page) => $page->where('stats.uptime', 99.99));
 });
 
 test('only the next 4 renewals and the latest 5 downtimes are listed', function () {

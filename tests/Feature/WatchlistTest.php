@@ -31,11 +31,19 @@ test('nothing about monitors is shown before login', function () {
 });
 
 test('only administrators get the hour of the summary', function () {
+    configureTelegram();
+
     actingAs(User::factory()->create(['is_admin' => true]))
         ->get(route('profile.edit'))
         ->assertInertia(fn (Assert $page) => $page->where('digestHour', 9));
 
     actingAs(User::factory()->create(['is_admin' => false]))
+        ->get(route('profile.edit'))
+        ->assertInertia(fn (Assert $page) => $page->where('digestHour', null));
+});
+
+test('no summary is promised before Telegram is set up', function () {
+    actingAs(User::factory()->create(['is_admin' => true]))
         ->get(route('profile.edit'))
         ->assertInertia(fn (Assert $page) => $page->where('digestHour', null));
 });

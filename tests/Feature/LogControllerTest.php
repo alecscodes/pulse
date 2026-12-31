@@ -4,6 +4,7 @@ use App\Models\Log;
 use App\Models\Monitor;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Inertia\Testing\AssertableInertia as Assert;
 
 uses(RefreshDatabase::class);
 
@@ -185,3 +186,46 @@ test('long values are cut to fit their columns', function () {
     $log = Log::where('message', 'Logs deleted')->sole();
     expect(mb_strlen($log->user_agent))->toBeLessThanOrEqual(255);
 });
+
+test('the page lists the logs with their details, 50 at a time, the latest first', function () {
+    $this->travelTo('2026-09-30 12:00');
+    $admin = $this->user;
+    $monitor = Monitor::factory()->create(['name' => 'Shop']);
+    Log::factory()->count(50)->create(['category' => 'auth', 'user_id' => null, 'created_at' => '2026-09-29 12:00']);
+    $latest = Log::factory()->create([
+        'level' => 'error', 'category' => 'monitor', 'message' => 'Monitor downtime started', 'context' => ['monitor_id' => $monitor->id],
+        'user_id' => $admin->id, 'ip_address' => '192.0.2.1', 'user_agent' => 'Browser', 'created_at' => '2026-09-30 11:00',
+    ]);
+
+    $this->get(route('logs.index'))->assertInertia(fn (Assert $page) => $page
+        ->has('logs.data', 50)
+        ->where('logs.total', 51)
+        ->where('logs.data.0', [
+            'id' => $latest->id,
+            'level' => 'error',
+            'category' => 'monitor',
+            'message' => 'Monitor downtime started',
+            'context' => ['monitor_id' => $monitor->id],
+            'user' => ['id' => $admin->id, 'name' => $admin->name, 'email' => $admin->email],
+            'ip_address' => '192.0.2.1',
+            'user_agent' => 'Browser',
+            'created_at' => '2026-09-30T11:00:00+00:00',
+        ])
+        ->where('categories', ['auth', 'monitor'])
+        ->where('monitors', [['id' => $monitor->id, 'name' => 'Shop']])
+        ->where('users', [['id' => $admin->id, 'name' => $admin->name, 'email' => $admin->email]]));
+
+    $this->get(route('logs.index', ['monitor_id' => $monitor->id, 'user_id' => $admin->id, 'level' => 'error']))
+        ->assertInertia(fn (Assert $page) => $page->where('logs.total', 1)->where('filters', ['level' => 'error', 'monitor_id' => $monitor->id, 'user_id' => $admin->id]));
+});
+
+test('deleting logs is confirmed and logged', function (int $count, string $message) {
+    Log::factory()->count($count)->create(['category' => 'auth']);
+    Log::factory()->create(['category' => 'system']);
+
+    $this->delete(route('logs.destroy'), ['category' => 'auth'])->assertInertiaFlash('toast.message', $message);
+
+    expect(Log::latest('id')->first()->only(['level', 'message', 'context']))->toBe([
+        'level' => 'warning', 'message' => 'Logs deleted', 'context' => ['deleted_count' => $count, 'filters_applied' => ['category' => 'auth']],
+    ]);
+})->with([[1, '1 log deleted successfully.'], [2, '2 logs deleted successfully.']]);

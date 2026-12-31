@@ -79,6 +79,11 @@ const DAY = new Intl.DateTimeFormat(undefined, {
     month: 'short',
     day: 'numeric',
 });
+const DAY_AND_YEAR = new Intl.DateTimeFormat(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+});
 const TIME = new Intl.DateTimeFormat(undefined, {
     hour: '2-digit',
     minute: '2-digit',
@@ -89,14 +94,19 @@ export function formatDate(date: string): string {
     return CALENDAR_DATE.format(new Date(`${date.slice(0, 10)}T00:00:00Z`));
 }
 
-/** Format the time of day, with the day in front when it is not today. */
+/** Format the time of day, with the day in front when it is not today, and the year when it is not this year. */
 export function formatTime(at: string): string {
     const date = new Date(at);
+    const now = new Date();
     const time = TIME.format(date);
 
-    return date.toDateString() === new Date().toDateString()
-        ? time
-        : `${DAY.format(date)}, ${time}`;
+    if (date.toDateString() === now.toDateString()) {
+        return time;
+    }
+
+    return date.getFullYear() === now.getFullYear()
+        ? `${DAY.format(date)}, ${time}`
+        : `${DAY_AND_YEAR.format(date)}, ${time}`;
 }
 
 /** Format a number of seconds with its two largest units, such as "2 h 14 min". */

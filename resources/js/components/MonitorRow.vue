@@ -74,7 +74,7 @@ withDefaults(defineProps<Props>(), {
         <UptimeBar
             :days="monitor.daily_status"
             :class="[
-                'md:col-auto',
+                'relative md:col-auto',
                 $slots.default ? 'col-span-2' : 'col-span-full',
             ]"
         />
