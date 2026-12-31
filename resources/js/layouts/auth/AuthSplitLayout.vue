@@ -1,11 +1,7 @@
 <script setup lang="ts">
-import AppLogoIcon from '@/components/AppLogoIcon.vue';
+import { Toaster } from '@/components/ui/sonner';
 import { home } from '@/routes';
-import { Link, usePage } from '@inertiajs/vue3';
-
-const page = usePage();
-const name = page.props.name;
-const quote = page.props.quote;
+import { Link } from '@inertiajs/vue3';
 
 defineProps<{
     title?: string;
@@ -15,46 +11,39 @@ defineProps<{
 
 <template>
     <div
-        class="relative grid h-dvh flex-col items-center justify-center px-8 sm:px-0 lg:max-w-none lg:grid-cols-2 lg:px-0"
+        class="grid min-h-dvh grid-rows-[auto_1fr] lg:grid-cols-[1.1fr_1fr] lg:grid-rows-1"
     >
         <div
-            class="relative hidden h-full flex-col bg-muted p-10 text-white lg:flex dark:border-r"
+            class="dark flex flex-col justify-between gap-6 border-border bg-background px-4 py-6 text-foreground md:px-12 md:py-10 lg:border-r"
         >
-            <div class="absolute inset-0 bg-zinc-900" />
             <Link
                 :href="home()"
-                class="relative z-20 flex items-center text-lg font-medium"
+                class="text-[clamp(4.75rem,13vw,11rem)] leading-[0.85] font-black tracking-[-0.06em]"
             >
-                <div
-                    class="mr-2 flex h-16 w-16 items-center justify-center rounded-md bg-black p-1.5 dark:bg-white"
-                >
-                    <AppLogoIcon class="object-contain invert dark:invert-0" />
-                </div>
-                {{ name }}
+                Pulse
             </Link>
-            <div v-if="quote" class="relative z-20 mt-auto">
-                <blockquote class="space-y-2">
-                    <p class="text-lg">&ldquo;{{ quote.message }}&rdquo;</p>
-                    <footer class="text-sm text-neutral-300">
-                        {{ quote.author }}
-                    </footer>
-                </blockquote>
-            </div>
+            <p class="text-section">Up, or down. Nothing else.</p>
         </div>
-        <div class="lg:p-8">
-            <div
-                class="mx-auto flex w-full flex-col justify-center space-y-6 sm:w-[350px]"
-            >
-                <div class="flex flex-col space-y-2 text-center">
-                    <h1 class="text-xl font-medium tracking-tight" v-if="title">
+        <main class="flex flex-col px-4 py-10 md:justify-center md:px-12">
+            <div class="mx-auto w-full max-w-md space-y-8">
+                <div class="space-y-2">
+                    <h1
+                        v-if="title"
+                        class="text-4xl font-extrabold tracking-tight"
+                    >
                         {{ title }}
                     </h1>
-                    <p class="text-sm text-muted-foreground" v-if="description">
+                    <p v-if="description" class="text-muted-foreground">
                         {{ description }}
                     </p>
                 </div>
                 <slot />
             </div>
-        </div>
+            <Toaster
+                position="top-right"
+                close-button
+                data-testid="app-toaster"
+            />
+        </main>
     </div>
 </template>

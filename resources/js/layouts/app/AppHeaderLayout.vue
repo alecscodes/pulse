@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import AppContent from '@/components/AppContent.vue';
 import AppHeader from '@/components/AppHeader.vue';
-import AppShell from '@/components/AppShell.vue';
+import Breadcrumbs from '@/components/Breadcrumbs.vue';
+import { Toaster } from '@/components/ui/sonner';
+import { useDetectTimezone } from '@/composables/useDetectTimezone';
 import type { BreadcrumbItemType } from '@/types';
 
 interface Props {
@@ -11,13 +12,25 @@ interface Props {
 withDefaults(defineProps<Props>(), {
     breadcrumbs: () => [],
 });
+
+useDetectTimezone();
 </script>
 
 <template>
-    <AppShell class="flex-col">
-        <AppHeader :breadcrumbs="breadcrumbs" />
-        <AppContent>
+    <div class="flex min-h-screen flex-col">
+        <AppHeader />
+        <main
+            id="content"
+            tabindex="-1"
+            class="mx-auto w-full max-w-[1440px] flex-1 px-4 pt-6 pb-32 outline-none md:px-12 md:pt-8 md:pb-20"
+        >
+            <Breadcrumbs
+                v-if="breadcrumbs.length > 1"
+                :breadcrumbs="breadcrumbs"
+                class="mb-6"
+            />
             <slot />
-        </AppContent>
-    </AppShell>
+        </main>
+        <Toaster position="top-right" close-button data-testid="app-toaster" />
+    </div>
 </template>
