@@ -6,6 +6,8 @@ use App\Services\Domain\WhoisParser;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
+use Pest\Browser\Api\AwaitableWebpage;
+use Pest\Browser\Api\PendingAwaitablePage;
 use Tests\TestCase;
 
 /*
@@ -29,7 +31,10 @@ pest()->extend(TestCase::class)
     ->beforeEach(fn () => Http::preventStrayRequests())
     ->in('Unit');
 
-// Browser tests are automatically detected in tests/Browser/ directory
+pest()->extend(TestCase::class)
+    ->use(RefreshDatabase::class)
+    ->beforeEach(fn () => Http::preventStrayRequests())
+    ->in('Browser');
 
 /*
 |--------------------------------------------------------------------------
@@ -136,6 +141,20 @@ function telegramMessages(): array
 {
     return Http::recorded(fn ($request) => str_contains($request->url(), 'api.telegram.org'))
         ->map(fn (array $pair) => $pair[0]['text'])
+        ->values()
+        ->all();
+}
+
+/**
+ * Read what a page wrote in the browser console, without the installable app announcing its service worker.
+ *
+ * @return list<string>
+ */
+function consoleMessages(AwaitableWebpage|PendingAwaitablePage $page): array
+{
+    return collect($page->script('window.__pestBrowser.consoleLogs'))
+        ->pluck('message')
+        ->reject(fn (string $message) => str_starts_with($message, 'Laravel PWA: ServiceWorker registration successful'))
         ->values()
         ->all();
 }

@@ -2,6 +2,11 @@
 
 use App\Models\Monitor;
 use App\Models\User;
+use Illuminate\Support\Facades\Queue;
+
+use function Pest\Laravel\actingAs;
+
+beforeEach(fn () => Queue::fake());
 
 it('can create a monitor with all fields filled through browser E2E', function () {
     $user = User::factory()->withoutTwoFactor()->create([
@@ -9,13 +14,10 @@ it('can create a monitor with all fields filled through browser E2E', function (
         'password' => 'password',
     ]);
 
-    $page = visit('/login')
-        ->type('email', 'e2e@example.com')
-        ->type('password', 'password')
-        ->click('Log in')
-        ->waitForText('Dashboard')
-        ->navigate('/monitors/create')
-        ->assertNoJavascriptErrors();
+    actingAs($user);
+
+    $page = visit('/monitors/create')
+        ->assertNoJavaScriptErrors();
 
     // Fill basic information
     $page->type('name', 'E2E Test Monitor')
@@ -24,56 +26,33 @@ it('can create a monitor with all fields filled through browser E2E', function (
         ->type('check_interval', '120');
 
     // Fill first header (first input with placeholder "Header Name")
-    $page->click('input[placeholder="Header Name"]')
-        ->keys('input[placeholder="Header Name"]', ['{Control}', 'a'])
-        ->type('input[placeholder="Header Name"]', 'Authorization')
-        ->click('input[placeholder="Header Value"]')
-        ->keys('input[placeholder="Header Value"]', ['{Control}', 'a'])
+    $page->type('input[placeholder="Header Name"]', 'Authorization')
         ->type('input[placeholder="Header Value"]', 'Bearer token123');
 
     // Add second header
-    $page->click('Add Header')
-        ->wait(1);
+    $page->click('Add Header');
 
     // Fill second header - type in the newly added header inputs
-    $page->click('input[placeholder="Header Name"]')
-        ->wait(0.5)
-        ->keys('input[placeholder="Header Name"]', ['{Control}', 'a'])
-        ->type('input[placeholder="Header Name"]', 'Content-Type')
-        ->click('input[placeholder="Header Value"]')
-        ->wait(0.5)
-        ->keys('input[placeholder="Header Value"]', ['{Control}', 'a'])
-        ->type('input[placeholder="Header Value"]', 'application/json');
+    $page->type('input[placeholder="Header Name"] >> nth=1', 'Content-Type')
+        ->type('input[placeholder="Header Value"] >> nth=1', 'application/json');
 
-    // Add first parameter
-    $page->click('Add Parameter')
-        ->wait(1)
-        ->click('input[placeholder="Parameter Name"]')
-        ->keys('input[placeholder="Parameter Name"]', ['{Control}', 'a'])
-        ->type('input[placeholder="Parameter Name"]', 'param1')
-        ->click('input[placeholder="Parameter Value"]')
-        ->keys('input[placeholder="Parameter Value"]', ['{Control}', 'a'])
+    // Fill first parameter
+    $page->type('input[placeholder="Parameter Name"]', 'param1')
         ->type('input[placeholder="Parameter Value"]', 'value1');
 
     // Add second parameter
     $page->click('Add Parameter')
-        ->wait(1)
-        ->click('input[placeholder="Parameter Name"]')
-        ->keys('input[placeholder="Parameter Name"]', ['{Control}', 'a'])
-        ->type('input[placeholder="Parameter Name"]', 'param2')
-        ->click('input[placeholder="Parameter Value"]')
-        ->keys('input[placeholder="Parameter Value"]', ['{Control}', 'a'])
-        ->type('input[placeholder="Parameter Value"]', 'value2');
+        ->type('input[placeholder="Parameter Name"] >> nth=1', 'param2')
+        ->type('input[placeholder="Parameter Value"] >> nth=1', 'value2');
 
     // Enable content validation
-    $page->check('enable_content_validation')
-        ->wait(1)
+    $page->click('Enable Content Validation')
         ->type('expected_title', 'Example Domain')
         ->type('expected_content', 'This domain is for use in illustrative examples');
 
     // Submit form
     $page->click('Create Monitor')
-        ->waitForText('Monitor created successfully')
+        ->assertSee('Monitor created successfully')
         ->assertPathIs('/monitors/*');
 
     // Verify monitor was created with all fields
@@ -89,14 +68,8 @@ it('can create a monitor with all fields filled through browser E2E', function (
     expect($monitor->expected_content)->toBe('This domain is for use in illustrative examples');
     expect($monitor->is_active)->toBeTrue();
 
-    // Verify headers and parameters if they were saved
-    if (! empty($monitor->headers)) {
-        expect($monitor->headers)->toBeArray();
-        expect($monitor->headers)->toHaveKey('Authorization');
-    }
-    if (! empty($monitor->parameters)) {
-        expect($monitor->parameters)->toBeArray();
-    }
+    expect($monitor->headers)->toBe(['Authorization' => 'Bearer token123', 'Content-Type' => 'application/json']);
+    expect($monitor->parameters)->toBe(['param1' => 'value1', 'param2' => 'value2']);
 });
 
 it('can edit a monitor with all fields through browser E2E', function () {
@@ -118,18 +91,14 @@ it('can edit a monitor with all fields through browser E2E', function () {
         'check_interval' => 60,
     ]);
 
-    $page = visit('/login')
-        ->type('email', 'e2e-edit@example.com')
-        ->type('password', 'password')
-        ->click('Log in')
-        ->waitForText('Dashboard')
-        ->navigate("/monitors/{$monitor->id}/edit")
-        ->assertNoJavascriptErrors();
+    actingAs($user);
+
+    $page = visit("/monitors/{$monitor->id}/edit")
+        ->assertNoJavaScriptErrors();
 
     // Update basic information
     $page->clear('name')
         ->type('name', 'Updated E2E Monitor')
-        ->click('IP') // Change type to IP
         ->clear('url')
         ->type('url', 'https://updated.example.com')
         ->click('POST') // Change method to POST
@@ -137,56 +106,37 @@ it('can edit a monitor with all fields through browser E2E', function () {
         ->type('check_interval', '180');
 
     // Update first header (clear existing and type new)
-    $page->click('input[placeholder="Header Name"]')
-        ->keys('input[placeholder="Header Name"]', ['{Control}', 'a'])
-        ->type('input[placeholder="Header Name"]', 'New-Auth')
-        ->click('input[placeholder="Header Value"]')
-        ->keys('input[placeholder="Header Value"]', ['{Control}', 'a'])
-        ->type('input[placeholder="Header Value"]', 'Bearer new-token');
+    $page->type('input[placeholder="Header Name"] >> nth=0', 'New-Auth')
+        ->type('input[placeholder="Header Value"] >> nth=0', 'Bearer new-token');
 
     // Add second header
     $page->click('Add Header')
-        ->wait(1)
-        ->click('input[placeholder="Header Name"]')
-        ->keys('input[placeholder="Header Name"]', ['{Control}', 'a'])
-        ->type('input[placeholder="Header Name"]', 'X-Custom-Header')
-        ->click('input[placeholder="Header Value"]')
-        ->keys('input[placeholder="Header Value"]', ['{Control}', 'a'])
-        ->type('input[placeholder="Header Value"]', 'custom-value');
+        ->type('input[placeholder="Header Name"] >> nth=1', 'X-Custom-Header')
+        ->type('input[placeholder="Header Value"] >> nth=1', 'custom-value');
 
     // Update first parameter
-    $page->click('input[placeholder="Parameter Name"]')
-        ->keys('input[placeholder="Parameter Name"]', ['{Control}', 'a'])
-        ->type('input[placeholder="Parameter Name"]', 'new_param')
-        ->click('input[placeholder="Parameter Value"]')
-        ->keys('input[placeholder="Parameter Value"]', ['{Control}', 'a'])
-        ->type('input[placeholder="Parameter Value"]', 'new_value');
+    $page->type('input[placeholder="Parameter Name"] >> nth=0', 'new_param')
+        ->type('input[placeholder="Parameter Value"] >> nth=0', 'new_value');
 
     // Add second parameter
     $page->click('Add Parameter')
-        ->wait(1)
-        ->click('input[placeholder="Parameter Name"]')
-        ->keys('input[placeholder="Parameter Name"]', ['{Control}', 'a'])
-        ->type('input[placeholder="Parameter Name"]', 'another_param')
-        ->click('input[placeholder="Parameter Value"]')
-        ->keys('input[placeholder="Parameter Value"]', ['{Control}', 'a'])
-        ->type('input[placeholder="Parameter Value"]', 'another_value');
+        ->type('input[placeholder="Parameter Name"] >> nth=1', 'another_param')
+        ->type('input[placeholder="Parameter Value"] >> nth=1', 'another_value');
 
     // Enable content validation with new values
-    $page->check('enable_content_validation')
-        ->wait(1)
+    $page->click('Enable Content Validation')
         ->type('expected_title', 'Updated Title')
         ->type('expected_content', 'Updated content');
 
     // Submit form
     $page->click('Update Monitor')
-        ->waitForText('Monitor updated successfully')
+        ->assertSee('Monitor updated successfully')
         ->assertPathIs("/monitors/{$monitor->id}");
 
     // Verify all changes were saved
     $monitor->refresh();
     expect($monitor->name)->toBe('Updated E2E Monitor');
-    expect($monitor->type)->toBe('ip');
+    expect($monitor->type)->toBe('website');
     expect($monitor->url)->toBe('https://updated.example.com');
     expect($monitor->method)->toBe('POST');
     expect($monitor->check_interval)->toBe(180);
@@ -194,4 +144,32 @@ it('can edit a monitor with all fields through browser E2E', function () {
     expect($monitor->expected_title)->toBe('Updated Title');
     expect($monitor->expected_content)->toBe('Updated content');
     expect($monitor->is_active)->toBeTrue();
+    expect($monitor->headers)->toBe(['New-Auth' => 'Bearer new-token', 'X-Custom-Header' => 'custom-value']);
+    expect($monitor->parameters)->toBe(['new_param' => 'new_value', 'another_param' => 'another_value']);
+});
+
+it('can turn a website monitor into a server monitor through browser E2E', function () {
+    $user = User::factory()->create();
+    $monitor = Monitor::factory()->create([
+        'user_id' => $user->id,
+        'type' => 'website',
+        'url' => 'https://example.com',
+        'method' => 'GET',
+    ]);
+
+    actingAs($user);
+
+    visit("/monitors/{$monitor->id}/edit")
+        ->assertSee('HTTP Method')
+        ->click('button:text-is("IP")')
+        ->assertDontSee('HTTP Method')
+        ->clear('url')
+        ->type('url', '192.0.2.10')
+        ->click('Update Monitor')
+        ->assertSee('Monitor updated successfully')
+        ->assertNoJavaScriptErrors();
+
+    $monitor->refresh();
+    expect($monitor->type)->toBe('ip');
+    expect($monitor->url)->toBe('192.0.2.10');
 });

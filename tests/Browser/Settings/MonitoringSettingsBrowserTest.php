@@ -3,20 +3,20 @@
 use App\Models\Setting;
 use App\Models\User;
 
+use function Pest\Laravel\actingAs;
+
 it('can view monitoring settings page in browser', function () {
     $user = User::factory()->admin()->withoutTwoFactor()->create([
         'email' => 'test@example.com',
         'password' => 'password',
     ]);
 
-    $page = visit('/login')
-        ->type('email', 'test@example.com')
-        ->type('password', 'password')
-        ->click('Log in')
-        ->navigate('/settings/monitoring');
+    actingAs($user);
 
-    $page->assertNoJavascriptErrors()
-        ->assertNoConsoleLogs();
+    $page = visit('/settings/monitoring');
+
+    $page->assertNoJavaScriptErrors();
+    expect(consoleMessages($page))->toBe([]);
 });
 
 it('can update monitoring settings through browser', function () {
@@ -25,12 +25,10 @@ it('can update monitoring settings through browser', function () {
         'password' => 'password',
     ]);
 
-    $page = visit('/login')
-        ->type('email', 'test@example.com')
-        ->type('password', 'password')
-        ->click('Log in')
-        ->navigate('/settings/monitoring')
-        ->assertNoJavascriptErrors();
+    actingAs($user);
+
+    $page = visit('/settings/monitoring')
+        ->assertNoJavaScriptErrors();
 
     $page->type('telegram_bot_token', 'test-bot-token')
         ->type('telegram_chat_id', 'test-chat-id')

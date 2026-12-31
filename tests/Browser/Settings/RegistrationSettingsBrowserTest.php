@@ -3,20 +3,20 @@
 use App\Models\Setting;
 use App\Models\User;
 
+use function Pest\Laravel\actingAs;
+
 it('can view registration settings page in browser', function () {
     $user = User::factory()->admin()->withoutTwoFactor()->create([
         'email' => 'test@example.com',
         'password' => 'password',
     ]);
 
-    $page = visit('/login')
-        ->type('email', 'test@example.com')
-        ->type('password', 'password')
-        ->click('Log in')
-        ->navigate('/settings/registration');
+    actingAs($user);
 
-    $page->assertNoJavascriptErrors()
-        ->assertNoConsoleLogs();
+    $page = visit('/settings/registration');
+
+    $page->assertNoJavaScriptErrors();
+    expect(consoleMessages($page))->toBe([]);
 });
 
 it('can enable registration through browser', function () {
@@ -25,12 +25,10 @@ it('can enable registration through browser', function () {
         'password' => 'password',
     ]);
 
-    $page = visit('/login')
-        ->type('email', 'test@example.com')
-        ->type('password', 'password')
-        ->click('Log in')
-        ->navigate('/settings/registration')
-        ->assertNoJavascriptErrors();
+    actingAs($user);
+
+    $page = visit('/settings/registration')
+        ->assertNoJavaScriptErrors();
 
     $page->check('registration_enabled')
         ->click('Save')
@@ -47,12 +45,10 @@ it('can disable registration through browser', function () {
     ]);
     Setting::set('registration_enabled', '1');
 
-    $page = visit('/login')
-        ->type('email', 'test@example.com')
-        ->type('password', 'password')
-        ->click('Log in')
-        ->navigate('/settings/registration')
-        ->assertNoJavascriptErrors();
+    actingAs($user);
+
+    $page = visit('/settings/registration')
+        ->assertNoJavaScriptErrors();
 
     $page->uncheck('registration_enabled')
         ->click('Save')
@@ -68,7 +64,7 @@ it('registration page shows register link when enabled', function () {
     $page = visit('/login');
 
     $page->assertSee('Sign up', false)
-        ->assertNoJavascriptErrors();
+        ->assertNoJavaScriptErrors();
 });
 
 it('registration page does not show register link when disabled', function () {
@@ -77,5 +73,5 @@ it('registration page does not show register link when disabled', function () {
     $page = visit('/login');
 
     $page->assertDontSee('Sign up', false)
-        ->assertNoJavascriptErrors();
+        ->assertNoJavaScriptErrors();
 });
