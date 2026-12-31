@@ -8,10 +8,16 @@ defineProps<Props>();
 </script>
 
 <template>
-    <div class="mb-8 space-y-0.5">
-        <h2 class="text-xl font-semibold tracking-tight">{{ title }}</h2>
-        <p v-if="description" class="text-sm text-muted-foreground">
-            {{ description }}
-        </p>
+    <div class="mb-10 flex flex-wrap items-end justify-between gap-6">
+        <div class="min-w-0">
+            <h1 class="text-title wrap-anywhere">{{ title }}</h1>
+            <p
+                v-if="description"
+                class="mt-4 max-w-2xl text-lg text-muted-foreground"
+            >
+                {{ description }}
+            </p>
+        </div>
+        <slot />
     </div>
 </template>

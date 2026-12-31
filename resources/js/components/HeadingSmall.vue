@@ -8,9 +8,12 @@ defineProps<Props>();
 </script>
 
 <template>
-    <header>
-        <h3 class="mb-0.5 text-base font-medium">{{ title }}</h3>
-        <p v-if="description" class="text-sm text-muted-foreground">
+    <header
+        class="mb-6 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 self-start border-t-3 border-foreground pt-3"
+    >
+        <h2 class="text-section">{{ title }}</h2>
+        <slot />
+        <p v-if="description" class="basis-full text-muted-foreground">
             {{ description }}
         </p>
     </header>

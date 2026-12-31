@@ -26,7 +26,7 @@ defineOptions({
 
     <div
         v-if="status"
-        class="mb-4 text-center text-sm font-medium text-green-600"
+        class="mb-6 border-l-4 border-foreground pl-4 font-semibold"
     >
         {{ status }}
     </div>
@@ -49,6 +49,7 @@ defineOptions({
             <div class="my-6 flex items-center justify-start">
                 <Button
                     class="w-full"
+                    size="lg"
                     :disabled="processing"
                     data-test="email-password-reset-link-button"
                 >
@@ -58,7 +59,7 @@ defineOptions({
             </div>
         </Form>
 
-        <div class="space-x-1 text-center text-sm text-muted-foreground">
+        <div class="space-x-1 text-muted-foreground">
             <span>Or, return to</span>
             <TextLink :href="login()">log in</TextLink>
         </div>

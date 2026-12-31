@@ -10,6 +10,7 @@ import { register } from '@/routes';
 import { store } from '@/routes/login';
 import { request } from '@/routes/password';
 import { Form, Head } from '@inertiajs/vue3';
+import { ref } from 'vue';
 
 defineProps<{
     status?: string;
@@ -23,6 +24,8 @@ defineOptions({
         description: 'Enter your email and password below to log in',
     },
 });
+
+const isRemembered = ref(false);
 </script>
 
 <template>
@@ -30,7 +33,7 @@ defineOptions({
 
     <div
         v-if="status"
-        class="mb-4 text-center text-sm font-medium text-green-600"
+        class="mb-6 border-l-4 border-foreground pl-4 font-semibold"
     >
         {{ status }}
     </div>
@@ -41,7 +44,7 @@ defineOptions({
         v-slot="{ errors, processing }"
         class="flex flex-col gap-6"
     >
-        <div class="grid gap-6">
+        <div class="grid gap-8">
             <div class="grid gap-2">
                 <Label for="email">Email address</Label>
                 <Input
@@ -50,7 +53,6 @@ defineOptions({
                     name="email"
                     required
                     autofocus
-                    :tabindex="1"
                     autocomplete="email"
                     placeholder="email@example.com"
                 />
@@ -58,23 +60,12 @@ defineOptions({
             </div>
 
             <div class="grid gap-2">
-                <div class="flex items-center justify-between">
-                    <Label for="password">Password</Label>
-                    <TextLink
-                        v-if="canResetPassword"
-                        :href="request()"
-                        class="text-sm"
-                        :tabindex="5"
-                    >
-                        Forgot password?
-                    </TextLink>
-                </div>
+                <Label for="password">Password</Label>
                 <Input
                     id="password"
                     type="password"
                     name="password"
                     required
-                    :tabindex="2"
                     autocomplete="current-password"
                     placeholder="Password"
                 />
@@ -83,15 +74,28 @@ defineOptions({
 
             <div class="flex items-center justify-between">
                 <Label for="remember" class="flex items-center space-x-3">
-                    <Checkbox id="remember" name="remember" :tabindex="3" />
+                    <Checkbox id="remember" v-model="isRemembered" />
                     <span>Remember me</span>
                 </Label>
+                <input
+                    v-if="isRemembered"
+                    type="hidden"
+                    name="remember"
+                    value="on"
+                />
+                <TextLink
+                    v-if="canResetPassword"
+                    :href="request()"
+                    class="text-sm"
+                >
+                    Forgot password?
+                </TextLink>
             </div>
 
             <Button
                 type="submit"
                 class="mt-4 w-full"
-                :tabindex="4"
+                size="lg"
                 :disabled="processing"
                 data-test="login-button"
             >
@@ -100,12 +104,9 @@ defineOptions({
             </Button>
         </div>
 
-        <div
-            class="text-center text-sm text-muted-foreground"
-            v-if="canRegister"
-        >
+        <div class="text-muted-foreground" v-if="canRegister">
             Don't have an account?
-            <TextLink :href="register()" :tabindex="5">Sign up</TextLink>
+            <TextLink :href="register()">Sign up</TextLink>
         </div>
     </Form>
 </template>

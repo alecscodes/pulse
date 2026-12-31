@@ -31,7 +31,6 @@ defineOptions({
                     id="password"
                     type="password"
                     name="password"
-                    class="mt-1 block w-full"
                     required
                     autocomplete="current-password"
                     autofocus
@@ -43,6 +42,7 @@ defineOptions({
             <div class="flex items-center">
                 <Button
                     class="w-full"
+                    size="lg"
                     :disabled="processing"
                     data-test="confirm-password-button"
                 >

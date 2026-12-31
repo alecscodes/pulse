@@ -1,10 +1,8 @@
 <script setup lang="ts">
-import AppLogoIcon from '@/components/AppLogoIcon.vue';
 import { Button } from '@/components/ui/button';
 import { GITHUB_REPO_URL } from '@/lib/constants';
 import { dashboard, login, register } from '@/routes';
-import { Head, Link } from '@inertiajs/vue3';
-import { AlertCircle, Github } from 'lucide-vue-next';
+import { Head, Link, usePage } from '@inertiajs/vue3';
 
 withDefaults(
     defineProps<{
@@ -14,113 +12,92 @@ withDefaults(
         canRegister: true,
     },
 );
+
+const page = usePage();
+
+const PROMISES = [
+    {
+        title: 'Every minute',
+        text: 'Pulse opens your websites and pings your servers, and can check what the page says.',
+    },
+    {
+        title: 'Within seconds',
+        text: 'When something stops answering, Telegram tells you at once and again until it is back.',
+    },
+    {
+        title: 'Every morning',
+        text: 'Domains and certificates that expire soon arrive in one message, never in the middle of the night.',
+    },
+];
 </script>
 
 <template>
-    <Head title="Personal Use Only" />
+    <Head title="Up, or down" />
 
     <div
-        class="flex min-h-screen flex-col items-center justify-center bg-background p-6"
+        class="mx-auto flex min-h-dvh max-w-[1440px] flex-col px-4 pb-10 md:px-12"
     >
-        <div class="w-full max-w-2xl space-y-8">
-            <!-- Header Navigation -->
-            <nav class="flex items-center justify-end">
-                <Link v-if="$page.props.auth.user" :href="dashboard()">
-                    <Button variant="ghost">Dashboard</Button>
-                </Link>
-                <Link v-else :href="login()">
-                    <Button variant="ghost">Sign In</Button>
-                </Link>
-            </nav>
-
-            <!-- Main Content -->
-            <div
-                class="flex flex-col items-center space-y-4 rounded-xl border border-border bg-card p-8 shadow-lg dark:shadow-2xl"
+        <header
+            class="flex h-16 items-center justify-between border-b-3 border-foreground md:h-20"
+        >
+            <span
+                class="text-[1.75rem] leading-none font-black tracking-[-0.05em] md:text-[2.5rem]"
             >
-                <div class="flex items-center justify-center">
-                    <div
-                        class="mb-1 flex h-16 w-16 items-center justify-center rounded-md bg-black p-1.5 dark:bg-white"
-                    >
-                        <AppLogoIcon
-                            class="size-full object-contain invert dark:invert-0"
-                        />
-                    </div>
-                </div>
+                Pulse
+            </span>
+            <nav class="flex gap-3">
+                <Button v-if="page.props.auth.user" as-child>
+                    <Link :href="dashboard()">Front page</Link>
+                </Button>
+                <template v-else>
+                    <Button v-if="canRegister" as-child variant="ghost">
+                        <Link :href="register()">Sign up</Link>
+                    </Button>
+                    <Button as-child>
+                        <Link :href="login()">Log in</Link>
+                    </Button>
+                </template>
+            </nav>
+        </header>
 
-                <div class="space-y-4 text-center">
-                    <h1 class="text-4xl font-bold tracking-tight">Pulse</h1>
+        <main class="flex flex-1 flex-col justify-between gap-16 pt-10">
+            <h1
+                class="text-[clamp(4rem,12vw,10.5rem)] leading-[0.98] font-extrabold tracking-[-0.06em]"
+            >
+                Up, or down. Nothing else.
+            </h1>
 
-                    <p class="text-lg text-muted-foreground">
-                        Website uptime monitoring for personal use
-                    </p>
-                </div>
-
-                <!-- Personal Use Notice -->
-                <div
-                    class="w-full space-y-4 rounded-lg border border-amber-500/50 bg-amber-500/10 p-6"
+            <ul class="grid gap-8 md:grid-cols-3 md:gap-12">
+                <li
+                    v-for="promise in PROMISES"
+                    :key="promise.title"
+                    class="border-t-3 border-foreground pt-4"
                 >
-                    <div class="flex items-start gap-3">
-                        <AlertCircle
-                            class="h-5 w-5 shrink-0 text-amber-500 dark:text-amber-400"
-                        />
-                        <div class="space-y-2 text-sm">
-                            <p class="font-semibold text-foreground">
-                                Personal Use Only
-                            </p>
+                    <h2 class="text-section">{{ promise.title }}</h2>
+                    <p class="mt-2 text-lg text-muted-foreground">
+                        {{ promise.text }}
+                    </p>
+                </li>
+            </ul>
+        </main>
 
-                            <p class="text-muted-foreground">
-                                This application is configured for personal use
-                                only. It is not a public service and is not
-                                intended for public access or commercial use.
-                            </p>
-
-                            <p class="text-muted-foreground">
-                                If you're interested in using this application,
-                                please clone the repository and set it up for
-                                your own personal use.
-                            </p>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Action Buttons -->
-                <div class="flex flex-col gap-4 sm:flex-row sm:justify-center">
-                    <a
-                        :href="GITHUB_REPO_URL"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                    >
-                        <Button class="w-full sm:w-auto">
-                            <Github class="mr-2 h-4 w-4" />
-                            Clone Repository
-                        </Button>
-                    </a>
-
-                    <template v-if="!$page.props.auth.user">
-                        <Link :href="login()">
-                            <Button variant="outline" class="w-full sm:w-auto">
-                                Sign In
-                            </Button>
-                        </Link>
-
-                        <Link v-if="canRegister" :href="register()">
-                            <Button class="w-full sm:w-auto"> Sign Up </Button>
-                        </Link>
-                    </template>
-
-                    <Link v-else :href="dashboard()">
-                        <Button variant="outline" class="w-full sm:w-auto">
-                            Go to Dashboard
-                        </Button>
-                    </Link>
-                </div>
-
-                <!-- Footer Note -->
-                <p class="text-center text-xs text-muted-foreground">
-                    This instance is for personal use. For your own instance,
-                    clone and configure the repository.
-                </p>
-            </div>
-        </div>
+        <footer
+            class="mt-16 flex flex-wrap items-center justify-between gap-6 border-t border-border pt-6"
+        >
+            <p class="max-w-2xl text-muted-foreground">
+                This instance is for personal use only, not a public service. To
+                watch your own websites, clone the repository and host it
+                yourself.
+            </p>
+            <Button as-child variant="outline">
+                <a
+                    :href="GITHUB_REPO_URL"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                >
+                    Clone the repository
+                </a>
+            </Button>
+        </footer>
     </div>
 </template>
