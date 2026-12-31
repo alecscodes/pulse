@@ -25,6 +25,7 @@ Route::get('dashboard', [DashboardController::class, 'index'])
 
 Route::middleware(['auth', 'verified'])->group(function () {
     Route::resource('monitors', MonitorController::class);
+    Route::patch('monitors/{monitor}/active', [MonitorController::class, 'updateActive'])->name('monitors.active.update');
 });
 
 Route::middleware(['auth', 'verified', 'can:administrate'])->group(function () {

@@ -2,11 +2,13 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Requests\MonitorActiveRequest;
 use App\Http\Requests\MonitorStoreRequest;
 use App\Http\Requests\MonitorUpdateRequest;
 use App\Models\Monitor;
 use App\Models\MonitorCheck;
 use App\Models\MonitorDowntime;
+use App\Services\DowntimeTimelineService;
 use App\Services\MonitorService;
 use App\Support\FlashToast;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -18,6 +20,8 @@ class MonitorController extends Controller
 {
     private const int HISTORY_DAYS = 30;
 
+    private const int DETAIL_HISTORY_DAYS = 90;
+
     /**
      * Display a listing of the resource.
      */
@@ -25,15 +29,17 @@ class MonitorController extends Controller
     {
         $monitors = Monitor::where('user_id', auth()->id())
             ->withLatestCheck()
-            ->withHistory(self::HISTORY_DAYS)
-            ->with('currentDowntime')
+            ->with([...Monitor::history(self::HISTORY_DAYS), 'currentDowntime'])
             ->latest()
             ->get()
             ->map(fn (Monitor $monitor) => [
                 ...$this->summary($monitor),
                 'last_checked_at' => $monitor->latestCheck?->checked_at->toISOString(),
                 'response_time' => $monitor->latestCheck?->response_time,
+                'error_message' => $monitor->latestCheck?->error_message,
                 'last_downtime_at' => $monitor->downtimes->max('ended_at')?->toISOString(),
+                'down_since' => $monitor->currentDowntime?->started_at->toISOString(),
+                'uptime' => $monitor->uptime(self::HISTORY_DAYS),
                 'daily_status' => $monitor->dailyStatus(self::HISTORY_DAYS),
             ]);
 
@@ -72,9 +78,12 @@ class MonitorController extends Controller
     /**
      * Display the specified resource.
      */
-    public function show(Monitor $monitor): Response
+    public function show(Monitor $monitor, DowntimeTimelineService $timeline): Response
     {
         $this->authorizeOrLog('view', $monitor, 'Unauthorized monitor access attempt');
+
+        $monitor->load(Monitor::history(self::DETAIL_HISTORY_DAYS));
+        $lastDowntime = $monitor->downtimes()->latest('started_at')->first();
 
         return Inertia::render('Monitors/Show', [
             'monitor' => [
@@ -82,6 +91,10 @@ class MonitorController extends Controller
                 'enable_content_validation' => $monitor->enable_content_validation,
                 'expected_title' => $monitor->expected_title,
                 'expected_content' => $monitor->expected_content,
+                'uptime' => $monitor->uptime(self::HISTORY_DAYS),
+                'last_response_time' => $monitor->checks()->where('status', 'up')->latest('checked_at')->value('response_time'),
+                'recent_downtimes_count' => $monitor->downtimes->where('started_at', '>=', now()->subDays(self::HISTORY_DAYS))->count(),
+                'daily_status' => $monitor->dailyStatus(self::DETAIL_HISTORY_DAYS),
                 'checks' => $monitor->checks()->latest('checked_at')->latest('id')->limit(100)->get()
                     ->map(fn (MonitorCheck $check) => [
                         'id' => $check->id,
@@ -100,6 +113,12 @@ class MonitorController extends Controller
                         'duration_seconds' => $downtime->duration_seconds,
                     ]),
             ],
+            'lastDowntime' => $lastDowntime === null ? null : [
+                'started_at' => $lastDowntime->started_at->toISOString(),
+                'ended_at' => $lastDowntime->ended_at?->toISOString(),
+                'steps' => $timeline->steps($lastDowntime),
+            ],
+            'responseTimes' => Inertia::defer(fn () => MonitorCheck::responseTimes([$monitor->id])),
         ]);
     }
 
@@ -136,19 +155,23 @@ class MonitorController extends Controller
      */
     public function update(MonitorUpdateRequest $request, Monitor $monitor, MonitorService $monitors): RedirectResponse
     {
-        $this->authorizeOrLog('update', $monitor, 'Unauthorized monitor update attempt');
-
-        $monitors->save($monitor, $request->validated());
-
-        $this->log('info', 'monitor', 'Monitor updated', [
-            'monitor_id' => $monitor->id,
-            'monitor_name' => $monitor->name,
-            'changes' => array_keys($monitor->getChanges()),
-        ]);
+        $this->saveChanges($monitor, $request->validated(), $monitors);
 
         FlashToast::success('Monitor updated successfully.');
 
         return redirect()->route('monitors.show', $monitor);
+    }
+
+    /**
+     * Pause or resume the specified resource.
+     */
+    public function updateActive(MonitorActiveRequest $request, Monitor $monitor, MonitorService $monitors): RedirectResponse
+    {
+        $this->saveChanges($monitor, $request->validated(), $monitors);
+
+        FlashToast::success($monitor->is_active ? 'Monitor resumed successfully.' : 'Monitor paused successfully.');
+
+        return redirect()->back();
     }
 
     /**
@@ -168,6 +191,24 @@ class MonitorController extends Controller
         FlashToast::success('Monitor deleted successfully.');
 
         return redirect()->route('monitors.index');
+    }
+
+    /**
+     * Save the changes to a monitor of the user, and log which fields changed.
+     *
+     * @param  array<string, mixed>  $attributes
+     */
+    private function saveChanges(Monitor $monitor, array $attributes, MonitorService $monitors): void
+    {
+        $this->authorizeOrLog('update', $monitor, 'Unauthorized monitor update attempt');
+
+        $monitors->save($monitor, $attributes);
+
+        $this->log('info', 'monitor', 'Monitor updated', [
+            'monitor_id' => $monitor->id,
+            'monitor_name' => $monitor->name,
+            'changes' => array_keys($monitor->getChanges()),
+        ]);
     }
 
     /**

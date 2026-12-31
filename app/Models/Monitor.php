@@ -6,6 +6,7 @@ use App\Enums\DomainStatus;
 use App\Enums\MonitorStatus;
 use App\Enums\SslStatus;
 use App\Services\DomainExpirationService;
+use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Collection;
@@ -211,18 +212,20 @@ class Monitor extends Model
     }
 
     /**
-     * Load what dailyStatus() needs.
+     * The relations dailyStatus() and uptime() need, for with() or load().
+     *
+     * @return array<string, Closure>
      */
-    public function scopeWithHistory(Builder $query, int $days): void
+    public static function history(int $days): array
     {
         $from = today()->subDays($days - 1);
 
-        $query->with([
-            'dailyStats' => fn ($query) => $query->where('date', '>=', $from->toDateString()),
-            'downtimes' => fn ($query) => $query->where(fn ($query) => $query
+        return [
+            'dailyStats' => fn (HasMany $query) => $query->where('date', '>=', $from->toDateString()),
+            'downtimes' => fn (HasMany $query) => $query->where(fn (Builder $query) => $query
                 ->whereNull('ended_at')
                 ->orWhere('ended_at', '>=', $from)),
-        ]);
+        ];
     }
 
     /**
@@ -239,7 +242,7 @@ class Monitor extends Model
     }
 
     /**
-     * Status of each of the last days, oldest first. Needs withHistory() for the same number of days.
+     * Status of each of the last days, oldest first. Needs history() for at least as many days.
      *
      * @return list<array{date: string, status: 'up'|'down'|'none'}>
      */
@@ -262,6 +265,36 @@ class Monitor extends Model
                 },
             ];
         }, range($days - 1, 0));
+    }
+
+    /**
+     * Percent of the last days the monitor was up, null when it was not checked. Needs history() for at
+     * least as many days. Days without checks, such as while it was paused, are left out.
+     */
+    public function uptime(int $days): ?float
+    {
+        $firstDay = today()->subDays($days - 1);
+        $checkedSeconds = 0;
+        $downSeconds = 0;
+
+        foreach ($this->dailyStats as $stat) {
+            $day = Carbon::parse($stat->date);
+
+            if ($day < $firstDay) {
+                continue;
+            }
+
+            $from = $day->max($this->created_at);
+            $to = $day->copy()->addDay()->min(now());
+            $checkedSeconds += $from->diffInSeconds($to);
+
+            foreach ($this->downtimes as $downtime) {
+                $downSeconds += max(0, $from->max($downtime->started_at)->diffInSeconds($to->min($downtime->ended_at ?? now())));
+            }
+        }
+
+        // Rounded down, so a short downtime never reads as 100%.
+        return $checkedSeconds > 0 ? floor(10000 * ($checkedSeconds - $downSeconds) / $checkedSeconds) / 100 : null;
     }
 
     /**

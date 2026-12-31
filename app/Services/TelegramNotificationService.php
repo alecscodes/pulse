@@ -13,6 +13,12 @@ use Throwable;
 
 class TelegramNotificationService
 {
+    public const string DOWN_SENT = 'Downtime alert sent';
+
+    public const string REMINDER_SENT = 'Downtime reminder sent';
+
+    public const string RECOVERY_SENT = 'Recovery message sent';
+
     private const int TIMEOUT = 10;
 
     private const array RETRY_DELAYS = [500, 2000];
@@ -90,9 +96,9 @@ class TelegramNotificationService
     /**
      * Send a monitor down notification.
      */
-    public function sendMonitorDownNotification(Monitor $monitor): bool
+    public function sendMonitorDownNotification(Monitor $monitor, MonitorDowntime $downtime): bool
     {
-        return $this->sendNotification("⚠️ The {$this->describe($monitor)} appears to be down.");
+        return $this->sendAboutDowntime($monitor, $downtime, self::DOWN_SENT, "⚠️ The {$this->describe($monitor)} appears to be down.");
     }
 
     /**
@@ -102,7 +108,7 @@ class TelegramNotificationService
     {
         $duration = $this->formatDuration((int) $downtime->started_at->diffInSeconds(now()));
 
-        return $this->sendNotification("⚠️ The {$this->describe($monitor)} is still down. ⏰ It has been down for approximately {$duration}.");
+        return $this->sendAboutDowntime($monitor, $downtime, self::REMINDER_SENT, "⚠️ The {$this->describe($monitor)} is still down. ⏰ It has been down for approximately {$duration}.");
     }
 
     /**
@@ -110,17 +116,28 @@ class TelegramNotificationService
      */
     public function sendMonitorRecoveryNotification(Monitor $monitor, MonitorDowntime $downtime): bool
     {
-        return $this->sendNotification($this->recoveryMessage($monitor, $downtime));
+        $duration = $this->formatDuration($downtime->duration_seconds ?? 0);
+
+        return $this->sendAboutDowntime($monitor, $downtime, self::RECOVERY_SENT, "✅ The {$this->describe($monitor)} is back up. ⏰ It was down for approximately {$duration}.");
     }
 
     /**
-     * The message for a monitor that came back up.
+     * Send a message about a downtime, and log it once it was delivered.
      */
-    public function recoveryMessage(Monitor $monitor, MonitorDowntime $downtime): string
+    private function sendAboutDowntime(Monitor $monitor, MonitorDowntime $downtime, string $event, string $message): bool
     {
-        $duration = $this->formatDuration($downtime->duration_seconds ?? 0);
+        $isDelivered = $this->sendNotification($message);
 
-        return "✅ The {$this->describe($monitor)} is back up. ⏰ It was down for approximately {$duration}.";
+        if ($isDelivered) {
+            Log::channel('database')->info($event, [
+                'category' => 'monitor',
+                'monitor_id' => $monitor->id,
+                'monitor_name' => $monitor->name,
+                'downtime_id' => $downtime->id,
+            ]);
+        }
+
+        return $isDelivered;
     }
 
     /**

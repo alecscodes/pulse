@@ -52,7 +52,7 @@ test('sendMonitorDownNotification sends correct message', function () {
 
     $service = new TelegramNotificationService;
 
-    expect($service->sendMonitorDownNotification($monitor))->toBeTrue();
+    expect($service->sendMonitorDownNotification($monitor, MonitorDowntime::factory()->create(['monitor_id' => $monitor->id])))->toBeTrue();
 
     Http::assertSent(function ($request) {
         $text = $request->data()['text'];
@@ -77,7 +77,7 @@ test('sendMonitorDownNotification uses IP in message when monitor type is ip', f
 
     $service = new TelegramNotificationService;
 
-    expect($service->sendMonitorDownNotification($monitor))->toBeTrue();
+    expect($service->sendMonitorDownNotification($monitor, MonitorDowntime::factory()->create(['monitor_id' => $monitor->id])))->toBeTrue();
 
     Http::assertSent(function ($request) {
         return $request->data()['text'] === '⚠️ The IP 192.168.1.1 appears to be down.';
@@ -225,7 +225,7 @@ test('names and addresses are escaped so Telegram accepts the message', function
     configureTelegram();
     $monitor = Monitor::factory()->create(['type' => 'website', 'url' => 'https://example.com/?a=1&b=<prod>']);
 
-    app(TelegramNotificationService::class)->sendMonitorDownNotification($monitor);
+    app(TelegramNotificationService::class)->sendMonitorDownNotification($monitor, MonitorDowntime::factory()->create(['monitor_id' => $monitor->id]));
 
     expect(telegramMessages())->toBe(['⚠️ The website https://example.com/?a=1&amp;b=&lt;prod&gt; appears to be down.']);
 });

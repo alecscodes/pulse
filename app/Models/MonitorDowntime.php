@@ -51,6 +51,8 @@ class MonitorDowntime extends Model
 
     /**
      * Get the monitor that owns the downtime.
+     *
+     * @return BelongsTo<Monitor, $this>
      */
     public function monitor(): BelongsTo
     {

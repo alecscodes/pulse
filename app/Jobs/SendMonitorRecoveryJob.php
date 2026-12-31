@@ -2,14 +2,15 @@
 
 namespace App\Jobs;
 
+use App\Models\MonitorDowntime;
 use App\Services\TelegramNotificationService;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 
 /**
- * Delivers a one-off message that could not be sent right away, so it is late instead of lost.
+ * Sends a recovery message that could not be sent right away, so it is late instead of lost.
  */
-class SendTelegramMessageJob implements ShouldQueue
+class SendMonitorRecoveryJob implements ShouldQueue
 {
     use Queueable;
 
@@ -20,11 +21,13 @@ class SendTelegramMessageJob implements ShouldQueue
     /** @var list<int> */
     public array $backoff = [60, 300, 900, 1800];
 
+    public bool $deleteWhenMissingModels = true;
+
     /**
      * Create a new job instance.
      */
     public function __construct(
-        public string $message
+        public MonitorDowntime $downtime
     ) {}
 
     /**
@@ -32,7 +35,7 @@ class SendTelegramMessageJob implements ShouldQueue
      */
     public function handle(TelegramNotificationService $telegram): void
     {
-        if ($telegram->isConfigured() && ! $telegram->sendNotification($this->message)) {
+        if ($telegram->isConfigured() && ! $telegram->sendMonitorRecoveryNotification($this->downtime->monitor, $this->downtime)) {
             $this->release($this->backoff[$this->attempts() - 1] ?? 1800);
         }
     }

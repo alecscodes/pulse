@@ -2,10 +2,11 @@
 
 namespace App\Models;
 
-use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 
 /**
  * @property int $id
@@ -61,5 +62,31 @@ class MonitorCheck extends Model
     public function monitor(): BelongsTo
     {
         return $this->belongsTo(Monitor::class);
+    }
+
+    /**
+     * Average response time of the monitors in the last 24 hours, for every 10 minutes with an answer.
+     *
+     * @param  array<int, int>  $monitorIds
+     * @return Collection<int, array{at: string, response_time: int}>
+     */
+    public static function responseTimes(array $monitorIds): Collection
+    {
+        // "2026-12-31 14:3", the only way to group by time that every supported database understands.
+        $tenMinutes = 'substr(cast(checked_at as char(19)), 1, 15)';
+
+        return static::query()
+            ->whereIn('monitor_id', $monitorIds)
+            ->where('checked_at', '>=', now()->subDay())
+            ->where('status', 'up')
+            ->groupByRaw($tenMinutes)
+            ->orderByRaw($tenMinutes)
+            ->toBase()
+            ->selectRaw("{$tenMinutes} as ten_minutes, avg(response_time) as response_time")
+            ->get()
+            ->map(fn (object $row) => [
+                'at' => Carbon::parse("{$row->ten_minutes}0:00")->toISOString(),
+                'response_time' => (int) round((float) $row->response_time),
+            ]);
     }
 }

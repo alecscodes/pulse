@@ -2,9 +2,13 @@
 
 namespace App\Http\Middleware;
 
+use App\Enums\MonitorStatus;
+use App\Models\Monitor;
 use App\Models\Setting;
-use Illuminate\Foundation\Inspiring;
+use App\Models\User;
+use App\Services\ExpiryDigestService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Inertia\Middleware;
 
 class HandleInertiaRequests extends Middleware
@@ -37,12 +41,9 @@ class HandleInertiaRequests extends Middleware
      */
     public function share(Request $request): array
     {
-        [$message, $author] = str(Inspiring::quotes()->random())->explode('-');
-
         return [
             ...parent::share($request),
             'name' => config('app.name'),
-            'quote' => ['message' => trim($message), 'author' => trim($author)],
             'auth' => [
                 'user' => $request->user(),
             ],
@@ -51,7 +52,31 @@ class HandleInertiaRequests extends Middleware
             'flash' => [
                 'updateResult' => $request->session()->get('updateResult'),
             ],
-            'sidebarOpen' => ! $request->hasCookie('sidebar_state') || $request->cookie('sidebar_state') === 'true',
+            // The user's monitors, for the menu and the command palette on every page.
+            'watchlist' => fn () => $request->user() === null ? [] : $this->watchlist($request->user()),
+            'digestHour' => $request->user()?->is_admin ? ExpiryDigestService::hour() : null,
         ];
+    }
+
+    /**
+     * Get the name and status of every monitor of the user, the ones that are down first.
+     *
+     * @return Collection<int, array{id: int, name: string, status: MonitorStatus}>
+     */
+    private function watchlist(User $user): Collection
+    {
+        return Monitor::select(['id', 'name', 'is_active'])
+            ->where('user_id', $user->id)
+            ->withLatestCheck()
+            ->with('currentDowntime')
+            ->orderBy('name')
+            ->get()
+            ->map(fn (Monitor $monitor) => [
+                ...$monitor->only(['id', 'name']),
+                'status' => $monitor->status(),
+            ])
+            ->toBase()
+            ->sortBy(fn (array $monitor) => $monitor['status'] !== MonitorStatus::Down)
+            ->values();
     }
 }

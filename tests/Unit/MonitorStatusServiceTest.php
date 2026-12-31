@@ -1,7 +1,7 @@
 <?php
 
 use App\Jobs\CheckMonitorJob;
-use App\Jobs\SendTelegramMessageJob;
+use App\Jobs\SendMonitorRecoveryJob;
 use App\Models\Log;
 use App\Models\Monitor;
 use App\Models\MonitorCheck;
@@ -140,7 +140,7 @@ test('a recovery message that fails is queued', function () {
 
     $this->service->check($this->monitor);
 
-    Queue::assertPushed(SendTelegramMessageJob::class, fn ($job) => str_contains($job->message, 'is back up'));
+    Queue::assertPushed(SendMonitorRecoveryJob::class, fn ($job) => $job->downtime->is(MonitorDowntime::sole()));
 });
 
 test('a monitor that stays down is checked less often', function () {

@@ -3,7 +3,7 @@
 namespace App\Services;
 
 use App\Jobs\CheckMonitorJob;
-use App\Jobs\SendTelegramMessageJob;
+use App\Jobs\SendMonitorRecoveryJob;
 use App\Models\Monitor;
 use App\Models\MonitorDowntime;
 use Illuminate\Support\Carbon;
@@ -169,7 +169,7 @@ class MonitorStatusService
         }
 
         $delivered = $lastNotificationAt === null
-            ? $this->notificationService->sendMonitorDownNotification($monitor)
+            ? $this->notificationService->sendMonitorDownNotification($monitor, $downtime)
             : $this->notificationService->sendMonitorStillDownNotification($monitor, $downtime);
 
         if ($delivered) {
@@ -196,7 +196,7 @@ class MonitorStatusService
         ]);
 
         if ($this->notificationService->isConfigured() && ! $this->notificationService->sendMonitorRecoveryNotification($monitor, $downtime)) {
-            SendTelegramMessageJob::dispatch($this->notificationService->recoveryMessage($monitor, $downtime))->delay(60);
+            SendMonitorRecoveryJob::dispatch($downtime)->delay(60);
         }
     }
 

@@ -4,6 +4,7 @@ use App\Enums\DomainStatus;
 use App\Enums\SslStatus;
 use App\Jobs\CheckMonitorJob;
 use App\Jobs\RefreshMonitorDetailsJob;
+use App\Models\Log;
 use App\Models\Monitor;
 use App\Models\MonitorCheck;
 use App\Models\MonitorDailyStat;
@@ -374,3 +375,110 @@ test('the monitors list does not run queries for every monitor', function () {
 
     expect($countQueries())->toBe($single);
 });
+
+test('uptime counts only the days with checks and is rounded down', function () {
+    $this->travelTo('2026-09-30 12:00');
+    $user = User::factory()->create();
+    $monitor = Monitor::factory()->create(['user_id' => $user->id, 'created_at' => '2026-08-01']);
+    MonitorDowntime::factory()->create(['monitor_id' => $monitor->id, 'started_at' => '2026-08-20 00:00', 'ended_at' => '2026-08-21 00:00']);
+    MonitorDowntime::factory()->create(['monitor_id' => $monitor->id, 'started_at' => '2026-09-28 23:00', 'ended_at' => '2026-09-29 00:00:05']);
+
+    foreach (['2026-08-20', '2026-09-29', '2026-09-30'] as $date) {
+        MonitorDailyStat::create(['monitor_id' => $monitor->id, 'date' => $date, 'checks_count' => 10, 'failed_checks_count' => 0, 'response_time_total' => 100]);
+    }
+
+    // 5 of the 129600 seconds between the start of the 29th and noon on the 30th.
+    actingAs($user)->get(route('monitors.index'))->assertInertia(fn (Assert $page) => $page->where('monitors.0.uptime', 99.99));
+    actingAs($user)->get(route('monitors.show', $monitor))->assertInertia(fn (Assert $page) => $page
+        ->where('monitor.uptime', 99.99)
+        ->where('monitor.recent_downtimes_count', 1)
+        ->has('monitor.daily_status', 90)
+        ->where('monitor.daily_status.48', ['date' => '2026-08-20', 'status' => 'down']));
+});
+
+test('uptime starts when the monitor was added and follows an open downtime', function () {
+    $this->travelTo('2026-09-30 12:00');
+    $user = User::factory()->create();
+    $monitor = Monitor::factory()->create(['user_id' => $user->id, 'created_at' => '2026-09-30 08:00']);
+    MonitorDowntime::factory()->create(['monitor_id' => $monitor->id, 'started_at' => '2026-09-30 11:00']);
+    MonitorDailyStat::create(['monitor_id' => $monitor->id, 'date' => '2026-09-30', 'checks_count' => 10, 'failed_checks_count' => 0, 'response_time_total' => 100]);
+
+    actingAs($user)->get(route('monitors.index'))->assertInertia(fn (Assert $page) => $page->where('monitors.0.uptime', 75));
+});
+
+test('a monitor without checks has no uptime', function () {
+    $user = User::factory()->create();
+    Monitor::factory()->create(['user_id' => $user->id]);
+
+    actingAs($user)->get(route('monitors.index'))->assertInertia(fn (Assert $page) => $page->where('monitors.0.uptime', null));
+});
+
+test('the monitor page shows the last response time from before it went down', function () {
+    $monitor = Monitor::factory()->create();
+    MonitorCheck::factory()->up()->create(['monitor_id' => $monitor->id, 'response_time' => 412, 'checked_at' => now()->subMinutes(2)]);
+    MonitorCheck::factory()->down()->create(['monitor_id' => $monitor->id, 'checked_at' => now()->subMinute()]);
+
+    actingAs($monitor->user)->get(route('monitors.show', $monitor))->assertInertia(fn (Assert $page) => $page
+        ->where('monitor.last_response_time', 412)
+        ->loadDeferredProps(fn (Assert $reload) => $reload->has('responseTimes', 1)->where('responseTimes.0.response_time', 412)));
+});
+
+test('pausing from the page saves the same as pausing from the form', function () {
+    $user = User::factory()->create();
+    [$fromPage, $fromForm] = Monitor::factory()->count(2)
+        ->has(MonitorDowntime::factory(), 'downtimes')
+        ->create(['user_id' => $user->id, ...validWebsitePayload()]);
+
+    actingAs($user)
+        ->from(route('monitors.show', $fromPage))
+        ->patch(route('monitors.active.update', $fromPage), ['is_active' => false])
+        ->assertRedirect(route('monitors.show', $fromPage))
+        ->assertInertiaFlash('toast.message', 'Monitor paused successfully.');
+    actingAs($user)->patch(route('monitors.update', $fromForm), validWebsitePayload(['is_active' => false]));
+
+    $saved = fn (Monitor $monitor) => [
+        ...$monitor->refresh()->only(['is_active', 'name', 'url', 'headers', 'check_interval']),
+        'open_downtimes' => $monitor->downtimes()->whereNull('ended_at')->count(),
+        'logs' => Log::byMonitor($monitor->id)->pluck('message')->all(),
+    ];
+
+    expect($saved($fromPage))->toBe($saved($fromForm))
+        ->and($fromPage->is_active)->toBeFalse()
+        ->and($saved($fromPage)['open_downtimes'])->toBe(0);
+    Queue::assertNotPushed(CheckMonitorJob::class);
+});
+
+test('a resumed monitor is checked right away', function () {
+    $monitor = Monitor::factory()->create(['is_active' => false]);
+
+    actingAs($monitor->user)
+        ->patch(route('monitors.active.update', $monitor), ['is_active' => true])
+        ->assertInertiaFlash('toast.message', 'Monitor resumed successfully.');
+
+    expect($monitor->refresh()->is_active)->toBeTrue();
+    Queue::assertPushed(CheckMonitorJob::class, fn (CheckMonitorJob $job) => $job->monitorId === $monitor->id);
+});
+
+test('only the owner can pause a monitor', function () {
+    $monitor = Monitor::factory()->create();
+
+    actingAs(User::factory()->create())
+        ->patch(route('monitors.active.update', $monitor), ['is_active' => false])
+        ->assertForbidden();
+
+    expect($monitor->refresh()->is_active)->toBeTrue()
+        ->and(Log::sole()->message)->toBe('Unauthorized monitor update attempt');
+});
+
+test('pausing needs a yes or no', function (array $payload) {
+    $monitor = Monitor::factory()->create();
+
+    actingAs($monitor->user)
+        ->patch(route('monitors.active.update', $monitor), $payload)
+        ->assertSessionHasErrors('is_active');
+
+    expect($monitor->refresh()->is_active)->toBeTrue();
+})->with([
+    'missing' => [[]],
+    'not a boolean' => [['is_active' => 'maybe']],
+]);

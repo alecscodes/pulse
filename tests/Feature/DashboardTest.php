@@ -1,7 +1,9 @@
 <?php
 
+use App\Enums\DomainStatus;
 use App\Models\Monitor;
 use App\Models\MonitorCheck;
+use App\Models\MonitorDailyStat;
 use App\Models\MonitorDowntime;
 use App\Models\User;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -21,8 +23,8 @@ test('authenticated users can visit the dashboard', function () {
 
 test('up, down, paused and pending monitors are counted separately', function () {
     $user = User::factory()->create();
-    $up = Monitor::factory()->create(['user_id' => $user->id, 'domain_name' => 'example.com', 'domain_expires_at' => today()->addDays(10)]);
-    $down = Monitor::factory()->create(['user_id' => $user->id, 'domain_name' => 'example.com', 'domain_expires_at' => today()->addDays(10)]);
+    $up = Monitor::factory()->create(['user_id' => $user->id]);
+    $down = Monitor::factory()->create(['user_id' => $user->id]);
     MonitorCheck::factory()->up()->create(['monitor_id' => $up->id]);
     MonitorCheck::factory()->down()->create(['monitor_id' => $down->id]);
     MonitorDowntime::factory()->create(['monitor_id' => $down->id, 'ended_at' => null]);
@@ -36,7 +38,102 @@ test('up, down, paused and pending monitors are counted separately', function ()
         ->where('stats.down_monitors', 1)
         ->where('stats.paused_monitors', 2)
         ->where('stats.pending_monitors', 1)
-        ->where('stats.expiring_domains', 1)
-        ->has('downMonitors', 1)
-        ->has('domains', 1));
+        ->has('monitors', 5));
+});
+
+test('the latest downtime comes first, with its error', function () {
+    $this->travelTo('2026-09-30 12:00');
+    $user = User::factory()->create();
+    $shop = Monitor::factory()->create(['user_id' => $user->id, 'name' => 'Shop']);
+    $booking = Monitor::factory()->create(['user_id' => $user->id, 'name' => 'Booking']);
+    Monitor::factory()->count(6)->create(['user_id' => $user->id]);
+    MonitorDowntime::factory()->create(['monitor_id' => $shop->id, 'started_at' => '2026-09-30 09:00']);
+    MonitorDowntime::factory()->create(['monitor_id' => $booking->id, 'started_at' => '2026-09-30 11:46']);
+    MonitorCheck::factory()->down()->create(['monitor_id' => $booking->id, 'error_message' => 'HTTP 503']);
+
+    $this->actingAs($user)->get(route('dashboard'))->assertInertia(fn (Assert $page) => $page
+        ->has('monitors', 6)
+        ->where('monitors.0.name', 'Booking')
+        ->where('monitors.0.error_message', 'HTTP 503')
+        ->where('monitors.0.down_since', '2026-09-30T11:46:00.000000Z')
+        ->where('monitors.1.name', 'Shop')
+        ->where('monitors.2.down_since', null));
+});
+
+test('domains and certificates that expire next are listed once, the nearest first', function () {
+    $this->travelTo('2026-09-30 12:00');
+    $user = User::factory()->create();
+    $shop = Monitor::factory()->create([
+        'user_id' => $user->id, 'url' => 'https://shop.example.com', 'created_at' => '2026-09-02',
+        'domain_name' => 'example.com', 'domain_expires_at' => '2026-10-12', 'ssl_expires_at' => '2026-10-06 12:00',
+    ]);
+    Monitor::factory()->create([
+        'user_id' => $user->id, 'url' => 'https://shop.example.com/cart', 'created_at' => '2026-09-01',
+        'domain_name' => 'example.com', 'domain_expires_at' => '2026-10-12', 'ssl_expires_at' => '2026-10-06 12:00',
+    ]);
+    $lapsed = Monitor::factory()->create([
+        'user_id' => $user->id, 'created_at' => '2026-09-01',
+        'domain_name' => 'example.org', 'domain_status' => DomainStatus::Expired, 'domain_expires_at' => '2027-09-01',
+    ]);
+    Monitor::factory()->create(['user_id' => $user->id, 'is_active' => false, 'domain_name' => 'paused.com', 'domain_expires_at' => '2026-10-01']);
+
+    $this->actingAs($user)->get(route('dashboard'))->assertInertia(fn (Assert $page) => $page->where('renewals', [
+        ['monitor_id' => $lapsed->id, 'type' => 'Domain', 'name' => 'example.org', 'days' => -1],
+        ['monitor_id' => $shop->id, 'type' => 'Certificate', 'name' => 'shop.example.com', 'days' => 6],
+        ['monitor_id' => $shop->id, 'type' => 'Domain', 'name' => 'example.com', 'days' => 12],
+    ]));
+});
+
+test('downtimes of the last 24 hours are listed, the latest first', function () {
+    $this->travelTo('2026-09-30 12:00');
+    $user = User::factory()->create();
+    $shop = Monitor::factory()->create(['user_id' => $user->id, 'name' => 'Shop']);
+    $downtime = fn (Monitor $monitor, string $startedAt, ?string $endedAt, ?int $duration) => MonitorDowntime::factory()->create([
+        'monitor_id' => $monitor->id, 'started_at' => $startedAt, 'ended_at' => $endedAt, 'duration_seconds' => $duration,
+    ]);
+    $downtime($shop, '2026-09-29 11:00', '2026-09-29 11:59', 3540);
+    $long = $downtime($shop, '2026-09-29 11:00', '2026-09-29 12:01', 3660);
+    $open = $downtime($shop, '2026-09-30 11:00', null, null);
+    $downtime(Monitor::factory()->create(), '2026-09-30 11:00', null, null);
+
+    $this->actingAs($user)->get(route('dashboard'))->assertInertia(fn (Assert $page) => $page->where('recentDowntimes', [
+        ['id' => $open->id, 'monitor_id' => $shop->id, 'monitor_name' => 'Shop', 'started_at' => '2026-09-30T11:00:00.000000Z', 'ended_at' => null, 'duration_seconds' => null],
+        ['id' => $long->id, 'monitor_id' => $shop->id, 'monitor_name' => 'Shop', 'started_at' => '2026-09-29T11:00:00.000000Z', 'ended_at' => '2026-09-29T12:01:00.000000Z', 'duration_seconds' => 3660],
+    ]));
+});
+
+test('uptime is the average of the monitors that were checked', function () {
+    $this->travelTo('2026-09-30 00:00');
+    $user = User::factory()->create();
+    $monitors = Monitor::factory()->count(3)->create(['user_id' => $user->id, 'created_at' => '2026-09-01']);
+
+    foreach ($monitors->take(2) as $monitor) {
+        MonitorDailyStat::create(['monitor_id' => $monitor->id, 'date' => '2026-09-29', 'checks_count' => 10, 'failed_checks_count' => 0, 'response_time_total' => 100]);
+    }
+
+    MonitorDowntime::factory()->create(['monitor_id' => $monitors[0]->id, 'started_at' => '2026-09-29 00:00', 'ended_at' => '2026-09-29 12:00']);
+
+    $this->actingAs($user)->get(route('dashboard'))->assertInertia(fn (Assert $page) => $page->where('stats.uptime', 75));
+});
+
+test('response times are averaged over the monitors for every 10 minutes', function () {
+    $this->travelTo('2026-09-30 12:00');
+    $user = User::factory()->create();
+    [$shop, $blog] = Monitor::factory()->count(2)->create(['user_id' => $user->id]);
+    $answer = fn (Monitor $monitor, string $checkedAt, int $responseTime) => MonitorCheck::factory()->up()->create([
+        'monitor_id' => $monitor->id, 'checked_at' => $checkedAt, 'response_time' => $responseTime,
+    ]);
+    $answer($shop, '2026-09-29 11:59', 900);
+    $answer($shop, '2026-09-30 11:40', 100);
+    $answer($blog, '2026-09-30 11:49', 201);
+    $answer($shop, '2026-09-30 11:50', 300);
+    $answer(Monitor::factory()->create(), '2026-09-30 11:50', 900);
+    MonitorCheck::factory()->down()->create(['monitor_id' => $shop->id, 'checked_at' => '2026-09-30 11:55']);
+
+    $this->actingAs($user)->get(route('dashboard'))->assertInertia(fn (Assert $page) => $page
+        ->missing('responseTimes')
+        ->loadDeferredProps(fn (Assert $reload) => $reload->where('responseTimes', [
+            ['at' => '2026-09-30T11:40:00.000000Z', 'response_time' => 151],
+            ['at' => '2026-09-30T11:50:00.000000Z', 'response_time' => 300],
+        ])));
 });
