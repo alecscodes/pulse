@@ -10,6 +10,7 @@ import {
 } from '@/components/ui/dialog';
 import { destroy, index as logsIndex } from '@/routes/logs';
 import { Head, router } from '@inertiajs/vue3';
+import { watchDebounced } from '@vueuse/core';
 import {
     AlertCircle,
     CheckCircle2,
@@ -19,7 +20,7 @@ import {
     X,
     XCircle,
 } from 'lucide-vue-next';
-import { computed, ref, watch } from 'vue';
+import { computed, ref } from 'vue';
 
 interface Log {
     id: number;
@@ -121,26 +122,6 @@ const dateTo = ref(
 const showFilters = ref(false);
 const showDeleteDialog = ref(false);
 
-const isRegexPattern = (pattern: string): boolean => {
-    if (!pattern || pattern.length < 2) {
-        return false;
-    }
-
-    // Check for common regex metacharacters that indicate regex intent
-    const regexMetachars = /[.*+?^${}[\]()|\\]/;
-    if (!regexMetachars.test(pattern)) {
-        return false;
-    }
-
-    // Try to compile as regex to validate
-    try {
-        new RegExp(pattern);
-        return true;
-    } catch {
-        return false;
-    }
-};
-
 const levelColors = {
     emergency: 'bg-red-500/10 text-red-500 border-red-500/20',
     alert: 'bg-orange-500/10 text-orange-500 border-orange-500/20',
@@ -168,42 +149,10 @@ const formatDate = (date: string): string => {
 };
 
 const applyFilters = (): void => {
-    const params: Record<string, string | number | boolean> = {};
-
-    if (searchQuery.value) {
-        params.search = searchQuery.value;
-        if (isRegexPattern(searchQuery.value)) {
-            params.use_regex = true;
-        }
-    }
-
-    if (selectedCategory.value) {
-        params.category = selectedCategory.value;
-    }
-
-    if (selectedLevel.value) {
-        params.level = selectedLevel.value;
-    }
-
-    if (selectedMonitor.value) {
-        params.monitor_id = Number(selectedMonitor.value);
-    }
-
-    if (selectedUser.value) {
-        params.user_id = Number(selectedUser.value);
-    }
-
-    if (dateFrom.value) {
-        params.date_from = convertToISO(dateFrom.value);
-    }
-
-    if (dateTo.value) {
-        params.date_to = convertToISO(dateTo.value);
-    }
-
-    router.get(logsIndex.url(), params, {
+    router.get(logsIndex.url(), getFilterParams(), {
         preserveState: true,
         preserveScroll: true,
+        replace: true,
     });
 };
 
@@ -238,14 +187,11 @@ const hasActiveFilters = computed(() => {
     );
 });
 
-const getFilterParams = (): Record<string, string | number | boolean> => {
-    const params: Record<string, string | number | boolean> = {};
+const getFilterParams = (): Record<string, string | number> => {
+    const params: Record<string, string | number> = {};
 
     if (searchQuery.value) {
         params.search = searchQuery.value;
-        if (isRegexPattern(searchQuery.value)) {
-            params.use_regex = true;
-        }
     }
 
     if (selectedCategory.value) {
@@ -299,14 +245,15 @@ const deleteLogs = (): void => {
     });
 };
 
-watch([searchQuery], () => {
-    // Debounce search
-    const timeout = setTimeout(() => {
-        applyFilters();
-    }, 500);
-
-    return () => clearTimeout(timeout);
-});
+watchDebounced(
+    searchQuery,
+    (search) => {
+        if (search !== (props.filters?.search ?? '')) {
+            applyFilters();
+        }
+    },
+    { debounce: 400 },
+);
 </script>
 
 <template>
@@ -348,7 +295,7 @@ watch([searchQuery], () => {
                         <input
                             v-model="searchQuery"
                             type="text"
-                            placeholder="Search logs (auto-detects regex)"
+                            placeholder="Search messages and categories"
                             class="w-full rounded-lg border border-sidebar-border/50 bg-sidebar-foreground/5 px-10 py-2 text-sm text-sidebar-foreground placeholder:text-sidebar-foreground/50 focus:border-sidebar-border focus:ring-2 focus:ring-sidebar-border/20 focus:outline-none dark:border-sidebar-border/50"
                         />
                     </div>

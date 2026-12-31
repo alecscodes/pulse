@@ -11,7 +11,7 @@ import {
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { store, update } from '@/routes/monitors';
+import { index as monitorsIndex, store, update } from '@/routes/monitors';
 import { Link, router, usePage } from '@inertiajs/vue3';
 import { Plus, X } from 'lucide-vue-next';
 import { computed, reactive, ref } from 'vue';
@@ -28,12 +28,13 @@ export interface MonitorFormInitialData {
     enable_content_validation?: boolean;
     expected_title?: string | null;
     expected_content?: string | null;
+    domain_manual_expires_at?: string | null;
 }
 
-interface KeyValuePair {
+type KeyValuePair = {
     key: string;
     value: string;
-}
+};
 
 const props = defineProps<{
     mode: 'create' | 'edit';
@@ -63,6 +64,7 @@ const form = reactive({
         props.initialData?.enable_content_validation ?? false,
     expected_title: props.initialData?.expected_title ?? '',
     expected_content: props.initialData?.expected_content ?? '',
+    domain_manual_expires_at: props.initialData?.domain_manual_expires_at ?? '',
 });
 
 const headers = ref<KeyValuePair[]>(
@@ -91,12 +93,31 @@ const submitLabel = computed(() =>
 const TEXTAREA_CLASSES =
     'flex min-h-[80px] w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50';
 
-function filterFilled(
-    pairs: KeyValuePair[],
-): Array<{ key: string; value: string }> {
+const isFilled = ({ key, value }: KeyValuePair) =>
+    key.trim() !== '' || value.trim() !== '';
+
+function filterFilled(pairs: KeyValuePair[]): KeyValuePair[] {
     return pairs
-        .filter((p) => p.key.trim() !== '')
-        .map(({ key, value }) => ({ key, value }));
+        .filter(isFilled)
+        .map(({ key, value }) => ({ key: key.trim(), value }));
+}
+
+/** Empty rows are not sent, so the server's row numbers skip them. */
+function pairError(
+    field: 'headers' | 'parameters',
+    pairs: KeyValuePair[],
+    index: number,
+): string | undefined {
+    if (!isFilled(pairs[index])) {
+        return undefined;
+    }
+
+    const row = pairs.slice(0, index).filter(isFilled).length;
+
+    return (
+        errors.value[`${field}.${row}.key`] ??
+        errors.value[`${field}.${row}.value`]
+    );
 }
 
 function getPayload() {
@@ -123,6 +144,9 @@ function getPayload() {
             : form.enable_content_validation
               ? form.expected_content || null
               : null,
+        domain_manual_expires_at: isIp
+            ? null
+            : form.domain_manual_expires_at || null,
     };
 }
 
@@ -309,27 +333,32 @@ function onSubmit() {
                     <div
                         v-for="(header, index) in headers"
                         :key="`header-${index}`"
-                        class="flex gap-2"
                     >
-                        <Input
-                            v-model="header.key"
-                            placeholder="Header Name"
-                            class="flex-1"
+                        <div class="flex gap-2">
+                            <Input
+                                v-model="header.key"
+                                placeholder="Header Name"
+                                class="flex-1"
+                            />
+                            <Input
+                                v-model="header.value"
+                                placeholder="Header Value"
+                                class="flex-1"
+                            />
+                            <Button
+                                v-if="headers.length > 1"
+                                type="button"
+                                variant="destructive"
+                                size="icon"
+                                @click="removeHeader(index)"
+                            >
+                                <X class="h-4 w-4" />
+                            </Button>
+                        </div>
+                        <InputError
+                            :message="pairError('headers', headers, index)"
+                            class="mt-1"
                         />
-                        <Input
-                            v-model="header.value"
-                            placeholder="Header Value"
-                            class="flex-1"
-                        />
-                        <Button
-                            v-if="headers.length > 1"
-                            type="button"
-                            variant="destructive"
-                            size="icon"
-                            @click="removeHeader(index)"
-                        >
-                            <X class="h-4 w-4" />
-                        </Button>
                     </div>
                     <Button type="button" variant="outline" @click="addHeader">
                         <Plus class="mr-2 h-4 w-4" />
@@ -350,27 +379,34 @@ function onSubmit() {
                     <div
                         v-for="(param, index) in parameters"
                         :key="`param-${index}`"
-                        class="flex gap-2"
                     >
-                        <Input
-                            v-model="param.key"
-                            placeholder="Parameter Name"
-                            class="flex-1"
+                        <div class="flex gap-2">
+                            <Input
+                                v-model="param.key"
+                                placeholder="Parameter Name"
+                                class="flex-1"
+                            />
+                            <Input
+                                v-model="param.value"
+                                placeholder="Parameter Value"
+                                class="flex-1"
+                            />
+                            <Button
+                                v-if="parameters.length > 1"
+                                type="button"
+                                variant="destructive"
+                                size="icon"
+                                @click="removeParameter(index)"
+                            >
+                                <X class="h-4 w-4" />
+                            </Button>
+                        </div>
+                        <InputError
+                            :message="
+                                pairError('parameters', parameters, index)
+                            "
+                            class="mt-1"
                         />
-                        <Input
-                            v-model="param.value"
-                            placeholder="Parameter Value"
-                            class="flex-1"
-                        />
-                        <Button
-                            v-if="parameters.length > 1"
-                            type="button"
-                            variant="destructive"
-                            size="icon"
-                            @click="removeParameter(index)"
-                        >
-                            <X class="h-4 w-4" />
-                        </Button>
                     </div>
                     <Button
                         type="button"
@@ -448,13 +484,40 @@ function onSubmit() {
                     </div>
                 </CardContent>
             </Card>
+            <Card>
+                <CardHeader>
+                    <CardTitle>Domain Expiration</CardTitle>
+                    <CardDescription
+                        >Pulse reads this date from the registry. Some
+                        registries, such as .de and .eu, do not publish it:
+                        enter it here to be reminded anyway.</CardDescription
+                    >
+                </CardHeader>
+                <CardContent>
+                    <div class="grid gap-2">
+                        <Label for="monitor-domain_manual_expires_at"
+                            >Expiration date (optional)</Label
+                        >
+                        <Input
+                            id="monitor-domain_manual_expires_at"
+                            v-model="form.domain_manual_expires_at"
+                            type="date"
+                            :aria-invalid="!!errors.domain_manual_expires_at"
+                        />
+                        <InputError
+                            :message="errors.domain_manual_expires_at"
+                            class="mt-1"
+                        />
+                    </div>
+                </CardContent>
+            </Card>
         </template>
 
         <div class="flex items-center gap-4">
             <Button type="submit" :disabled="processing">
                 {{ processing ? 'Saving…' : submitLabel }}
             </Button>
-            <Link :href="submitUrl">
+            <Link :href="mode === 'create' ? monitorsIndex() : submitUrl">
                 <Button variant="outline" type="button">Cancel</Button>
             </Link>
         </div>

@@ -16,7 +16,7 @@ import { dashboard } from '@/routes';
 import { index as logsIndex } from '@/routes/logs';
 import { index as monitorsIndex } from '@/routes/monitors';
 import { type NavItem } from '@/types';
-import { Link } from '@inertiajs/vue3';
+import { Link, usePage } from '@inertiajs/vue3';
 import {
     Activity,
     BookOpen,
@@ -24,9 +24,12 @@ import {
     Github,
     LayoutGrid,
 } from 'lucide-vue-next';
+import { computed } from 'vue';
 import AppLogo from './AppLogo.vue';
 
-const mainNavItems: NavItem[] = [
+const page = usePage();
+
+const mainNavItems = computed<NavItem[]>(() => [
     {
         title: 'Dashboard',
         href: dashboard(),
@@ -37,12 +40,10 @@ const mainNavItems: NavItem[] = [
         href: monitorsIndex(),
         icon: Activity,
     },
-    {
-        title: 'Logs',
-        href: logsIndex(),
-        icon: FileText,
-    },
-];
+    ...(page.props.auth.user.is_admin
+        ? [{ title: 'Logs', href: logsIndex(), icon: FileText }]
+        : []),
+]);
 
 const footerNavItems: NavItem[] = [
     {

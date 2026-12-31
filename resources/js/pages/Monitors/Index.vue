@@ -16,6 +16,14 @@ import {
     TooltipTrigger,
 } from '@/components/ui/tooltip';
 import {
+    describeCertificate,
+    describeDomain,
+    formatDate,
+    STATUS_BADGES,
+    TONE_VARIANTS,
+    type MonitorSummary,
+} from '@/lib/monitors';
+import {
     create,
     destroy,
     edit,
@@ -26,6 +34,7 @@ import { Head, Link, router } from '@inertiajs/vue3';
 import {
     AlertCircle,
     CheckCircle2,
+    CirclePause,
     Clock,
     Eye,
     MoreVertical,
@@ -35,23 +44,11 @@ import {
 } from 'lucide-vue-next';
 import { computed, ref } from 'vue';
 
-interface Monitor {
-    id: number;
-    name: string;
-    type: string;
-    url: string;
-    method: string;
-    is_active: boolean;
-    check_interval: number;
-    status: 'up' | 'down' | 'unknown';
-    last_checked_at?: string;
-    response_time?: number;
-    is_down: boolean;
-    last_downtime_at?: string;
-    daily_status?: boolean[];
-    domain_expires_at?: string;
-    domain_days_until_expiration?: number;
-    domain_error_message?: string;
+interface Monitor extends MonitorSummary {
+    last_checked_at: string | null;
+    response_time: number | null;
+    last_downtime_at: string | null;
+    daily_status: Array<{ date: string; status: 'up' | 'down' | 'none' }>;
 }
 
 interface Props {
@@ -84,30 +81,27 @@ function formatInterval(seconds: number): string {
     return `${Math.floor(seconds / 3600)}h`;
 }
 
-function getDomainStatus(days?: number | null) {
-    if (days === null || days === undefined) {
-        return {
-            variant: 'secondary' as const,
-            color: 'text-muted-foreground',
-        };
-    }
-    if (days <= 0) {
-        return { variant: 'destructive' as const, color: 'text-destructive' };
-    }
-    if (days <= 30) {
-        return { variant: 'default' as const, color: 'text-orange-500' };
-    }
-    return { variant: 'secondary' as const, color: 'text-muted-foreground' };
-}
+const DAY_STYLES = {
+    up: { label: 'Up', class: 'bg-emerald-500 dark:bg-emerald-600' },
+    down: {
+        label: 'Down',
+        class: 'bg-destructive/80 ring-1 ring-destructive/30 dark:bg-destructive/70',
+    },
+    none: { label: 'No data', class: 'bg-muted-foreground/20' },
+};
 
-function formatDay(daysAgo: number): string {
-    return new Date(Date.now() - daysAgo * 86400000).toLocaleDateString(
-        'en-US',
-        {
-            month: 'short',
-            day: 'numeric',
-        },
-    );
+const STATUS_ICONS = {
+    up: CheckCircle2,
+    down: AlertCircle,
+    paused: CirclePause,
+    pending: Clock,
+};
+
+function expiries(monitor: Monitor) {
+    return [
+        { name: 'Domain', info: describeDomain(monitor) },
+        { name: 'SSL', info: describeCertificate(monitor) },
+    ].filter((expiry) => expiry.info !== null);
 }
 
 function deleteMonitor(id: number): void {
@@ -230,7 +224,11 @@ const actionSheetButtons = computed(() => {
                                 </Link>
                             </CardTitle>
                             <CardDescription class="mt-1">
+                                <template v-if="monitor.type === 'ip'">{{
+                                    monitor.url
+                                }}</template>
                                 <a
+                                    v-else
                                     :href="monitor.url"
                                     target="_blank"
                                     rel="noopener noreferrer"
@@ -243,33 +241,13 @@ const actionSheetButtons = computed(() => {
                         </div>
                         <div class="flex items-center gap-2">
                             <Badge
-                                :variant="
-                                    monitor.is_down
-                                        ? 'destructive'
-                                        : monitor.status === 'up'
-                                          ? 'default'
-                                          : 'secondary'
-                                "
+                                :variant="STATUS_BADGES[monitor.status].variant"
                             >
-                                <AlertCircle
-                                    v-if="
-                                        monitor.is_down ||
-                                        monitor.status === 'down'
-                                    "
+                                <component
+                                    :is="STATUS_ICONS[monitor.status]"
                                     class="mr-1 h-3 w-3"
                                 />
-                                <CheckCircle2
-                                    v-else-if="monitor.status === 'up'"
-                                    class="mr-1 h-3 w-3"
-                                />
-                                <Clock v-else class="mr-1 h-3 w-3" />
-                                {{
-                                    monitor.is_down
-                                        ? 'Down'
-                                        : monitor.status === 'up'
-                                          ? 'Up'
-                                          : 'Unknown'
-                                }}
+                                {{ STATUS_BADGES[monitor.status].label }}
                             </Badge>
                             <!-- Mobile: 3-dot menu -->
                             <div class="md:hidden">
@@ -340,89 +318,49 @@ const actionSheetButtons = computed(() => {
                                 ).toLocaleString()
                             }}</span>
                         </div>
-                        <div
-                            v-if="monitor.daily_status"
-                            class="mt-3 border-t pt-3"
-                        >
+                        <div class="mt-3 border-t pt-3">
                             <TooltipProvider>
                                 <div
                                     class="flex items-center justify-between gap-0.5 md:gap-1"
                                 >
                                     <Tooltip
-                                        v-for="(
-                                            isUp, index
-                                        ) in monitor.daily_status"
-                                        :key="index"
+                                        v-for="day in monitor.daily_status"
+                                        :key="day.date"
                                     >
                                         <TooltipTrigger as-child>
                                             <div
                                                 :class="[
-                                                    'h-2 w-2 rounded transition-all duration-200 sm:h-2.5 sm:w-2.5 md:h-4 md:w-4',
-                                                    isUp
-                                                        ? 'bg-emerald-500 hover:scale-110 dark:bg-emerald-600'
-                                                        : 'bg-destructive/80 ring-1 ring-destructive/30 hover:scale-110 dark:bg-destructive/70',
+                                                    'h-2 w-2 rounded transition-all duration-200 hover:scale-110 sm:h-2.5 sm:w-2.5 md:h-4 md:w-4',
+                                                    DAY_STYLES[day.status]
+                                                        .class,
                                                 ]"
                                             />
                                         </TooltipTrigger>
                                         <TooltipContent>
-                                            {{
-                                                formatDay(
-                                                    monitor.daily_status
-                                                        .length -
-                                                        1 -
-                                                        index,
-                                                )
-                                            }}
-                                            —
-                                            {{ isUp ? 'Up' : 'Down' }}
+                                            {{ formatDate(day.date) }} —
+                                            {{ DAY_STYLES[day.status].label }}
                                         </TooltipContent>
                                     </Tooltip>
                                 </div>
                             </TooltipProvider>
                         </div>
                         <div
-                            v-if="
-                                monitor.domain_expires_at ||
-                                monitor.domain_error_message
-                            "
-                            class="mt-2 flex items-center justify-between border-t pt-2"
+                            v-for="{ name, info } in expiries(monitor)"
+                            :key="name"
+                            class="mt-2 flex items-center justify-between gap-2 border-t pt-2 text-xs"
                         >
-                            <span class="text-xs text-muted-foreground"
-                                >Domain:</span
+                            <span class="text-muted-foreground"
+                                >{{ name }}:</span
                             >
-                            <div
-                                v-if="monitor.domain_error_message"
-                                class="text-xs text-destructive"
-                            >
-                                Error
-                            </div>
-                            <div
-                                v-else-if="monitor.domain_expires_at"
-                                class="flex items-center gap-2"
-                            >
-                                <span
-                                    :class="`text-xs font-medium ${getDomainStatus(monitor.domain_days_until_expiration).color}`"
-                                >
-                                    {{
-                                        new Date(
-                                            monitor.domain_expires_at,
-                                        ).toLocaleDateString()
-                                    }}
-                                </span>
+                            <div class="flex items-center gap-2 text-right">
+                                <span class="font-medium">{{
+                                    info!.detail
+                                }}</span>
                                 <Badge
-                                    :variant="
-                                        getDomainStatus(
-                                            monitor.domain_days_until_expiration,
-                                        ).variant
-                                    "
+                                    :variant="TONE_VARIANTS[info!.tone]"
                                     class="text-xs"
                                 >
-                                    {{
-                                        monitor.domain_days_until_expiration !==
-                                        null
-                                            ? `${monitor.domain_days_until_expiration}d`
-                                            : 'N/A'
-                                    }}
+                                    {{ info!.label }}
                                 </Badge>
                             </div>
                         </div>

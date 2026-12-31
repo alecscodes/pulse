@@ -9,6 +9,13 @@ import {
     CardHeader,
     CardTitle,
 } from '@/components/ui/card';
+import {
+    describeCertificate,
+    describeDomain,
+    STATUS_BADGES,
+    TONE_VARIANTS,
+    type MonitorSummary,
+} from '@/lib/monitors';
 import { destroy, edit, index as monitorsIndex, show } from '@/routes/monitors';
 import { Head, Link, router } from '@inertiajs/vue3';
 import {
@@ -39,25 +46,12 @@ interface Downtime {
     duration_seconds?: number;
 }
 
-interface Monitor {
-    id: number;
-    name: string;
-    type: string;
-    url: string;
-    method: string;
-    headers: Record<string, string>;
-    parameters: Record<string, string>;
+interface Monitor extends MonitorSummary {
     enable_content_validation: boolean;
-    expected_title?: string;
-    expected_content?: string;
-    is_active: boolean;
-    check_interval: number;
-    domain_expires_at?: string;
-    domain_days_until_expiration?: number;
-    domain_error_message?: string;
-    domain_last_checked_at?: string;
-    checks?: Check[];
-    downtimes?: Downtime[];
+    expected_title: string | null;
+    expected_content: string | null;
+    checks: Check[];
+    downtimes: Downtime[];
 }
 
 interface Props {
@@ -86,20 +80,13 @@ const downtimePage = ref(1);
 const downtimeItemsPerPage = 10;
 
 const paginatedDowntimes = computed(() => {
-    if (!props.monitor.downtimes || props.monitor.downtimes.length === 0) {
-        return [];
-    }
     const start = (downtimePage.value - 1) * downtimeItemsPerPage;
-    const end = start + downtimeItemsPerPage;
-    return props.monitor.downtimes.slice(start, end);
+    return props.monitor.downtimes.slice(start, start + downtimeItemsPerPage);
 });
 
-const downtimeTotalPages = computed(() => {
-    if (!props.monitor.downtimes || props.monitor.downtimes.length === 0) {
-        return 0;
-    }
-    return Math.ceil(props.monitor.downtimes.length / downtimeItemsPerPage);
-});
+const downtimeTotalPages = computed(() =>
+    Math.ceil(props.monitor.downtimes.length / downtimeItemsPerPage),
+);
 
 function formatDuration(seconds?: number): string {
     if (!seconds || seconds < 0) {
@@ -131,21 +118,27 @@ function getDowntimeDuration(downtime: Downtime): number | undefined {
     );
 }
 
-function getDomainStatus(days?: number | null) {
-    if (days === null || days === undefined) {
-        return {
-            variant: 'secondary' as const,
-            color: 'text-muted-foreground',
-        };
-    }
-    if (days <= 0) {
-        return { variant: 'destructive' as const, color: 'text-destructive' };
-    }
-    if (days <= 30) {
-        return { variant: 'default' as const, color: 'text-orange-500' };
-    }
-    return { variant: 'secondary' as const, color: 'text-muted-foreground' };
-}
+const expiries = computed(() =>
+    [
+        {
+            name: 'Domain expiration',
+            subject: props.monitor.domain_name,
+            info: describeDomain(props.monitor),
+            note:
+                props.monitor.domain_source === 'manual'
+                    ? 'Date entered by hand'
+                    : null,
+            checkedAt: props.monitor.domain_last_checked_at,
+        },
+        {
+            name: 'SSL certificate',
+            subject: props.monitor.ssl_issuer,
+            info: describeCertificate(props.monitor),
+            note: null,
+            checkedAt: props.monitor.ssl_last_checked_at,
+        },
+    ].filter((expiry) => expiry.info !== null),
+);
 
 function deleteMonitor(): void {
     if (confirm('Are you sure you want to delete this monitor?')) {
@@ -191,7 +184,11 @@ const actionSheetButtons = computed(() => [
             <div>
                 <h1 class="text-2xl font-bold">{{ monitor.name }}</h1>
                 <p class="text-muted-foreground">
+                    <template v-if="monitor.type === 'ip'">{{
+                        monitor.url
+                    }}</template>
                     <a
+                        v-else
                         :href="monitor.url"
                         target="_blank"
                         rel="noopener noreferrer"
@@ -244,12 +241,8 @@ const actionSheetButtons = computed(() => [
                     </div>
                     <div class="flex justify-between">
                         <span class="text-muted-foreground">Status:</span>
-                        <Badge
-                            :variant="
-                                monitor.is_active ? 'default' : 'secondary'
-                            "
-                        >
-                            {{ monitor.is_active ? 'Active' : 'Inactive' }}
+                        <Badge :variant="STATUS_BADGES[monitor.status].variant">
+                            {{ STATUS_BADGES[monitor.status].label }}
                         </Badge>
                     </div>
                     <div class="flex justify-between">
@@ -276,73 +269,35 @@ const actionSheetButtons = computed(() => [
                     </div>
 
                     <div
-                        v-if="
-                            monitor.domain_expires_at ||
-                            monitor.domain_error_message
-                        "
-                        class="mt-4 rounded-md border p-3"
+                        v-for="{
+                            name,
+                            subject,
+                            info,
+                            note,
+                            checkedAt,
+                        } in expiries"
+                        :key="name"
+                        class="mt-4 space-y-1 rounded-md border p-3 text-xs"
                     >
-                        <p class="mb-2 text-xs font-medium">
-                            Domain Expiration
+                        <div class="flex items-center justify-between gap-2">
+                            <p class="font-medium">{{ name }}</p>
+                            <Badge :variant="TONE_VARIANTS[info!.tone]">
+                                {{ info!.label }}
+                            </Badge>
+                        </div>
+                        <div class="flex justify-between gap-2">
+                            <span class="text-muted-foreground">{{
+                                subject
+                            }}</span>
+                            <span class="text-right">{{ info!.detail }}</span>
+                        </div>
+                        <p v-if="note" class="text-muted-foreground">
+                            {{ note }}
                         </p>
-                        <div
-                            v-if="monitor.domain_error_message"
-                            class="text-xs text-destructive"
-                        >
-                            Error: {{ monitor.domain_error_message }}
-                        </div>
-                        <div
-                            v-else-if="monitor.domain_expires_at"
-                            class="space-y-1"
-                        >
-                            <div class="flex justify-between text-xs">
-                                <span class="text-muted-foreground"
-                                    >Expires:</span
-                                >
-                                <span
-                                    :class="`font-medium ${getDomainStatus(monitor.domain_days_until_expiration).color}`"
-                                >
-                                    {{
-                                        new Date(
-                                            monitor.domain_expires_at,
-                                        ).toLocaleDateString()
-                                    }}
-                                </span>
-                            </div>
-                            <div class="flex justify-between text-xs">
-                                <span class="text-muted-foreground"
-                                    >Days Remaining:</span
-                                >
-                                <Badge
-                                    :variant="
-                                        getDomainStatus(
-                                            monitor.domain_days_until_expiration,
-                                        ).variant
-                                    "
-                                >
-                                    {{
-                                        monitor.domain_days_until_expiration !==
-                                        null
-                                            ? monitor.domain_days_until_expiration
-                                            : 'N/A'
-                                    }}
-                                </Badge>
-                            </div>
-                            <div
-                                v-if="monitor.domain_last_checked_at"
-                                class="text-xs text-muted-foreground"
-                            >
-                                Last checked:
-                                {{
-                                    new Date(
-                                        monitor.domain_last_checked_at,
-                                    ).toLocaleString()
-                                }}
-                            </div>
-                        </div>
-                        <div v-else class="text-xs text-muted-foreground">
-                            No domain expiration data available
-                        </div>
+                        <p v-if="checkedAt" class="text-muted-foreground">
+                            Last checked:
+                            {{ new Date(checkedAt).toLocaleString() }}
+                        </p>
                     </div>
                 </CardContent>
             </Card>
@@ -352,9 +307,7 @@ const actionSheetButtons = computed(() => [
                     <CardHeader class="flex items-center">
                         <CardTitle>Recent Checks</CardTitle>
                     </CardHeader>
-                    <CardContent
-                        v-if="!monitor.checks || monitor.checks.length === 0"
-                    >
+                    <CardContent v-if="monitor.checks.length === 0">
                         <div class="text-sm text-muted-foreground">
                             No checks yet
                         </div>
@@ -362,7 +315,7 @@ const actionSheetButtons = computed(() => [
                 </Card>
 
                 <div
-                    v-if="monitor.checks && monitor.checks.length > 0"
+                    v-if="monitor.checks.length > 0"
                     class="mt-2 space-y-2 px-2"
                 >
                     <div
@@ -404,7 +357,7 @@ const actionSheetButtons = computed(() => [
             <CardHeader>
                 <CardTitle
                     >Downtime History ({{
-                        monitor.downtimes?.length
+                        monitor.downtimes.length
                     }})</CardTitle
                 >
                 <CardDescription
@@ -413,7 +366,7 @@ const actionSheetButtons = computed(() => [
             </CardHeader>
             <CardContent>
                 <div
-                    v-if="!monitor.downtimes || monitor.downtimes.length === 0"
+                    v-if="monitor.downtimes.length === 0"
                     class="text-sm text-muted-foreground"
                 >
                     No downtime recorded
@@ -444,7 +397,7 @@ const actionSheetButtons = computed(() => [
                                         ).toLocaleString()
                                     }}
                                 </p>
-                                <p v-else class="text-sm text-green-600">
+                                <p v-else class="text-sm text-destructive">
                                     Currently Down
                                 </p>
                             </div>

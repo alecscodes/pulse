@@ -17,6 +17,7 @@ interface Monitor {
     expected_content?: string;
     is_active: boolean;
     check_interval: number;
+    domain_manual_expires_at: string | null;
 }
 
 const props = defineProps<{
@@ -47,6 +48,7 @@ const initialData = computed(() => ({
     expected_content: props.monitor.expected_content,
     is_active: props.monitor.is_active,
     check_interval: props.monitor.check_interval,
+    domain_manual_expires_at: props.monitor.domain_manual_expires_at,
 }));
 </script>
 

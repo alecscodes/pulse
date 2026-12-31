@@ -11,25 +11,23 @@ import { edit as editRegistration } from '@/routes/registration';
 import { show } from '@/routes/two-factor';
 import { edit as editPassword } from '@/routes/user-password';
 import { type NavItem } from '@/types';
-import { Link } from '@inertiajs/vue3';
+import { Link, usePage } from '@inertiajs/vue3';
+import { computed } from 'vue';
 
-const sidebarNavItems: NavItem[] = [
+const page = usePage();
+
+const sidebarNavItems = computed<NavItem[]>(() => [
     {
         title: 'Profile',
         href: editProfile(),
     },
-    {
-        title: 'Monitoring',
-        href: editMonitoring(),
-    },
-    {
-        title: 'Registration',
-        href: editRegistration(),
-    },
-    {
-        title: 'Banned IPs',
-        href: bannedIpsIndex(),
-    },
+    ...(page.props.auth.user.is_admin
+        ? [
+              { title: 'Monitoring', href: editMonitoring() },
+              { title: 'Registration', href: editRegistration() },
+              { title: 'Banned IPs', href: bannedIpsIndex() },
+          ]
+        : []),
     {
         title: 'Password',
         href: editPassword(),
@@ -42,7 +40,7 @@ const sidebarNavItems: NavItem[] = [
         title: 'Appearance',
         href: editAppearance(),
     },
-];
+]);
 
 const currentPath = typeof window !== undefined ? window.location.pathname : '';
 </script>

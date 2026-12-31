@@ -8,6 +8,13 @@ import {
     CardHeader,
     CardTitle,
 } from '@/components/ui/card';
+import {
+    describeDomain,
+    STATUS_BADGES,
+    TONE_VARIANTS,
+    type MonitorStatus,
+    type MonitorSummary,
+} from '@/lib/monitors';
 import { dashboard } from '@/routes';
 import { create, index as monitorsIndex, show } from '@/routes/monitors';
 import { Head, Link } from '@inertiajs/vue3';
@@ -22,41 +29,47 @@ import {
     TrendingDown,
     TrendingUp,
 } from 'lucide-vue-next';
+import { computed } from 'vue';
 
 interface Monitor {
     id: number;
     name: string;
     url: string;
-    status: 'up' | 'down' | 'unknown';
-    is_down: boolean;
-    response_time?: number;
+    status: MonitorStatus;
+    response_time: number | null;
 }
 
-interface DownWebsite {
+interface DownMonitor {
     id: number;
     name: string;
     url: string;
     started_at?: string;
 }
 
-interface Domain {
-    id: number;
-    name: string;
-    url: string;
-    days_until_expiration?: number;
-}
+type Domain = Pick<
+    MonitorSummary,
+    | 'id'
+    | 'name'
+    | 'domain_name'
+    | 'domain_status'
+    | 'domain_expires_at'
+    | 'domain_days_until_expiration'
+>;
 
 interface Stats {
     total_monitors: number;
     up_monitors: number;
     down_monitors: number;
+    paused_monitors: number;
+    pending_monitors: number;
     expiring_domains: number;
+    expiring_certificates: number;
 }
 
 interface Props {
     stats: Stats;
     monitors: Monitor[];
-    downWebsites: DownWebsite[];
+    downMonitors: DownMonitor[];
     domains: Domain[];
 }
 
@@ -73,32 +86,22 @@ defineOptions({
     },
 });
 
-const getMonitorStatus = (monitor: Monitor) => {
-    if (monitor.is_down)
-        return { label: 'Down', variant: 'destructive' as const };
-    if (monitor.status === 'up')
-        return { label: 'Up', variant: 'default' as const };
-    return { label: 'Unknown', variant: 'secondary' as const };
-};
+const inactiveSummary = computed(() => {
+    const { paused_monitors: paused, pending_monitors: pending } = props.stats;
+    const parts = [
+        paused > 0 ? `${paused} paused` : null,
+        pending > 0 ? `${pending} pending` : null,
+    ].filter(Boolean);
 
-const getDomainStatus = (days?: number) => {
-    if (days === null || days === undefined) return null;
-    if (days <= 0) return { label: 'Expired', variant: 'destructive' as const };
-    if (days <= 30)
-        return { label: 'Expiring Soon', variant: 'destructive' as const };
-    return { label: 'Active', variant: 'default' as const };
-};
+    return parts.length > 0 ? parts.join(', ') : 'All are being checked';
+});
 
-const getDomainDays = (days?: number) => {
-    if (days === null || days === undefined) return null;
-    if (days <= 0) return 'Expired';
-    if (days === 1) return '1 day';
-    return `${days} days`;
-};
-
-const isExpiringSoon = (days?: number) => {
-    return days !== null && days !== undefined && days <= 30;
-};
+const domainRows = computed(() =>
+    props.domains.map((domain) => ({
+        ...domain,
+        info: describeDomain(domain)!,
+    })),
+);
 </script>
 
 <template>
@@ -154,7 +157,7 @@ const isExpiringSoon = (days?: number) => {
                             {{ props.stats.total_monitors }}
                         </div>
                         <p class="text-xs text-muted-foreground">
-                            Active monitoring
+                            {{ inactiveSummary }}
                         </p>
                     </CardContent>
                 </Card>
@@ -208,7 +211,7 @@ const isExpiringSoon = (days?: number) => {
                         class="flex flex-row items-center justify-between space-y-0 pb-2"
                     >
                         <CardTitle class="text-sm font-medium"
-                            >Expiring Domains</CardTitle
+                            >Expiring Soon</CardTitle
                         >
                         <Calendar
                             class="h-4 w-4 text-orange-600 dark:text-orange-400"
@@ -218,17 +221,22 @@ const isExpiringSoon = (days?: number) => {
                         <div
                             class="text-2xl font-bold text-orange-600 dark:text-orange-400"
                         >
-                            {{ props.stats.expiring_domains }}
+                            {{
+                                props.stats.expiring_domains +
+                                props.stats.expiring_certificates
+                            }}
                         </div>
                         <p class="text-xs text-muted-foreground">
-                            Expiring within 30 days
+                            {{ props.stats.expiring_domains }} domains,
+                            {{ props.stats.expiring_certificates }} certificates
+                            within 30 days
                         </p>
                     </CardContent>
                 </Card>
             </div>
 
             <!-- Main Content Grid -->
-            <div class="grid gap-6 lg:grid-cols-2">
+            <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
                 <!-- Recent Monitors -->
                 <Card>
                     <CardHeader>
@@ -257,16 +265,16 @@ const isExpiringSoon = (days?: number) => {
                             <div
                                 v-for="monitor in props.monitors"
                                 :key="monitor.id"
-                                class="group flex items-center justify-between rounded-lg border p-3 transition-colors hover:bg-accent"
+                                class="group flex items-center justify-between gap-3 rounded-lg border p-3 transition-colors hover:bg-accent"
                             >
                                 <Link
                                     :href="show(monitor.id)"
-                                    class="flex flex-1 items-center gap-3"
+                                    class="flex min-w-0 flex-1 items-center gap-3"
                                 >
                                     <div
                                         :class="[
-                                            'flex h-10 w-10 items-center justify-center rounded-lg',
-                                            monitor.is_down
+                                            'flex h-10 w-10 shrink-0 items-center justify-center rounded-lg',
+                                            monitor.status === 'down'
                                                 ? 'bg-destructive/10 text-destructive'
                                                 : monitor.status === 'up'
                                                   ? 'bg-green-500/10 text-green-600 dark:text-green-400'
@@ -275,12 +283,12 @@ const isExpiringSoon = (days?: number) => {
                                     >
                                         <Globe class="h-5 w-5" />
                                     </div>
-                                    <div class="flex-1">
-                                        <div class="font-medium">
+                                    <div class="min-w-0 flex-1">
+                                        <div class="truncate font-medium">
                                             {{ monitor.name }}
                                         </div>
                                         <div
-                                            class="text-sm text-muted-foreground"
+                                            class="truncate text-sm text-muted-foreground"
                                         >
                                             {{ monitor.url }}
                                         </div>
@@ -295,11 +303,14 @@ const isExpiringSoon = (days?: number) => {
                                     </div>
                                     <Badge
                                         :variant="
-                                            getMonitorStatus(monitor).variant
+                                            STATUS_BADGES[monitor.status]
+                                                .variant
                                         "
                                         class="text-xs"
                                     >
-                                        {{ getMonitorStatus(monitor).label }}
+                                        {{
+                                            STATUS_BADGES[monitor.status].label
+                                        }}
                                     </Badge>
                                 </div>
                             </div>
@@ -307,21 +318,21 @@ const isExpiringSoon = (days?: number) => {
                     </CardContent>
                 </Card>
 
-                <!-- Down Websites -->
-                <Card v-if="props.downWebsites.length > 0">
+                <!-- Down Monitors -->
+                <Card v-if="props.downMonitors.length > 0">
                     <CardHeader>
                         <div class="flex items-center gap-2">
                             <AlertTriangle class="h-5 w-5 text-destructive" />
-                            <CardTitle>Down Websites</CardTitle>
+                            <CardTitle>Down Monitors</CardTitle>
                         </div>
                         <CardDescription>
-                            Websites currently experiencing downtime
+                            Monitors currently experiencing downtime
                         </CardDescription>
                     </CardHeader>
                     <CardContent>
                         <div class="space-y-2">
                             <div
-                                v-for="website in props.downWebsites"
+                                v-for="website in props.downMonitors"
                                 :key="website.id"
                                 class="flex items-center justify-between rounded-lg border border-destructive/20 bg-destructive/5 p-3 dark:border-destructive/30 dark:bg-destructive/10"
                             >
@@ -364,70 +375,24 @@ const isExpiringSoon = (days?: number) => {
                     <CardContent>
                         <div class="space-y-2">
                             <div
-                                v-for="domain in props.domains"
+                                v-for="domain in domainRows"
                                 :key="domain.id"
-                                :class="[
-                                    'flex items-center justify-between rounded-lg border p-3 transition-colors hover:bg-accent/50',
-                                    isExpiringSoon(domain.days_until_expiration)
-                                        ? 'border-destructive/30 bg-destructive/5 dark:border-destructive/30 dark:bg-destructive/10'
-                                        : 'border-sidebar-border/70 dark:border-sidebar-border',
-                                ]"
+                                class="flex items-center justify-between gap-2 rounded-lg border border-sidebar-border/70 p-3 transition-colors hover:bg-accent/50 dark:border-sidebar-border"
                             >
                                 <Link :href="show(domain.id)" class="flex-1">
                                     <div class="font-medium">
-                                        {{ domain.name }}
+                                        {{ domain.domain_name ?? domain.name }}
+                                    </div>
+                                    <div class="text-sm text-muted-foreground">
+                                        {{ domain.info.detail }}
                                     </div>
                                 </Link>
-                                <div class="flex items-center gap-2">
-                                    <div
-                                        v-if="
-                                            getDomainDays(
-                                                domain.days_until_expiration,
-                                            )
-                                        "
-                                        :class="[
-                                            'text-sm font-medium',
-                                            (domain.days_until_expiration ??
-                                                0) <= 0
-                                                ? 'text-destructive'
-                                                : isExpiringSoon(
-                                                        domain.days_until_expiration,
-                                                    )
-                                                  ? 'text-orange-600 dark:text-orange-400'
-                                                  : 'text-muted-foreground',
-                                        ]"
-                                    >
-                                        {{
-                                            getDomainDays(
-                                                domain.days_until_expiration,
-                                            )
-                                        }}
-                                    </div>
-                                    <span
-                                        v-else
-                                        class="text-sm text-muted-foreground"
-                                        >—</span
-                                    >
-                                    <Badge
-                                        v-if="
-                                            getDomainStatus(
-                                                domain.days_until_expiration,
-                                            )
-                                        "
-                                        :variant="
-                                            getDomainStatus(
-                                                domain.days_until_expiration,
-                                            )!.variant
-                                        "
-                                        class="text-xs"
-                                    >
-                                        {{
-                                            getDomainStatus(
-                                                domain.days_until_expiration,
-                                            )!.label
-                                        }}
-                                    </Badge>
-                                </div>
+                                <Badge
+                                    :variant="TONE_VARIANTS[domain.info.tone]"
+                                    class="text-xs"
+                                >
+                                    {{ domain.info.label }}
+                                </Badge>
                             </div>
                         </div>
                     </CardContent>
