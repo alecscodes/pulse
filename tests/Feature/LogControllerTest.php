@@ -8,7 +8,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 uses(RefreshDatabase::class);
 
 beforeEach(function () {
-    $this->user = User::factory()->create();
+    $this->user = User::factory()->admin()->create();
     $this->actingAs($this->user);
     $this->withoutVite();
 });
@@ -152,4 +152,36 @@ test('destroy deletes all logs when no filters', function () {
     $this->assertDatabaseHas('logs', [
         'message' => 'Logs deleted',
     ]);
+});
+
+test('search is case-insensitive and treats wildcards as plain text', function (string $search, int $expected) {
+    Log::factory()->create(['message' => 'SSL connection failed']);
+    Log::factory()->create(['message' => 'Load at 100% on web_1|a']);
+    Log::factory()->create(['message' => 'Load at 1000 on web-1']);
+
+    $this->get('/logs?'.http_build_query(['search' => $search]))
+        ->assertInertia(fn ($page) => $page->has('logs.data', $expected));
+})->with([
+    ['ssl CONNECTION', 1],
+    ['100%', 1],
+    ['web_1', 1],
+    ['1|a', 1],
+    ['SSL.*failed', 0],
+]);
+
+test('only administrators can see and delete logs', function () {
+    Log::factory()->create();
+    $this->actingAs(User::factory()->create());
+
+    $this->get('/logs')->assertForbidden();
+    $this->delete('/logs')->assertForbidden();
+
+    expect(Log::where('message', '!=', 'Logs deleted')->exists())->toBeTrue();
+});
+
+test('long values are cut to fit their columns', function () {
+    $this->withHeader('User-Agent', str_repeat('é', 400))->delete('/logs');
+
+    $log = Log::where('message', 'Logs deleted')->sole();
+    expect(mb_strlen($log->user_agent))->toBeLessThanOrEqual(255);
 });

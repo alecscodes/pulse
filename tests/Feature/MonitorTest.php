@@ -1,7 +1,18 @@
 <?php
 
+use App\Enums\DomainStatus;
+use App\Enums\SslStatus;
+use App\Jobs\CheckMonitorJob;
+use App\Jobs\RefreshMonitorDetailsJob;
 use App\Models\Monitor;
+use App\Models\MonitorCheck;
+use App\Models\MonitorDailyStat;
+use App\Models\MonitorDowntime;
 use App\Models\User;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
+use Inertia\Testing\AssertableInertia as Assert;
 
 use function Pest\Laravel\actingAs;
 
@@ -34,6 +45,8 @@ function validIpPayload(array $overrides = []): array
         'check_interval' => 60,
     ], $overrides);
 }
+
+beforeEach(fn () => Queue::fake());
 
 test('user can view monitors index', function () {
     $user = User::factory()->create();
@@ -240,4 +253,124 @@ test('monitor can be created with headers and parameters', function () {
         ->and($monitor->headers)->toHaveKey('Authorization')
         ->and($monitor->parameters)->toBeArray()
         ->and($monitor->parameters)->toHaveKey('param1');
+});
+
+test('a new monitor is checked and looked up right away', function () {
+    actingAs(User::factory()->create())->post(route('monitors.store'), validWebsitePayload());
+
+    Queue::assertPushed(CheckMonitorJob::class, 1);
+    Queue::assertPushed(RefreshMonitorDetailsJob::class, 1);
+});
+
+test('a parameter may have an empty value', function () {
+    actingAs(User::factory()->create())
+        ->post(route('monitors.store'), validWebsitePayload(['parameters' => [['key' => 'debug', 'value' => '']]]))
+        ->assertSessionHasNoErrors();
+
+    expect(Monitor::sole()->parameters)->toBe(['debug' => '']);
+});
+
+test('a header with an invalid name is reported on its field', function () {
+    actingAs(User::factory()->create())
+        ->post(route('monitors.store'), validWebsitePayload(['headers' => [['key' => 'Not valid', 'value' => 'x']]]))
+        ->assertSessionHasErrors(['headers.0.key']);
+});
+
+test('pausing a monitor or changing its address ends the open downtime without an alert', function (array $change) {
+    $user = User::factory()->create();
+    $monitor = Monitor::factory()->create(['user_id' => $user->id, 'type' => 'website', 'url' => 'https://example.com']);
+    $downtime = MonitorDowntime::factory()->create(['monitor_id' => $monitor->id, 'started_at' => now()->subMinutes(10), 'ended_at' => null, 'duration_seconds' => null]);
+
+    actingAs($user)->patch(route('monitors.update', $monitor), validWebsitePayload($change));
+
+    expect($downtime->refresh()->ended_at)->not->toBeNull()
+        ->and($downtime->duration_seconds)->toBe(600);
+    Http::assertNothingSent();
+})->with([
+    'paused' => [['is_active' => false]],
+    'moved' => [['url' => 'https://example.org']],
+]);
+
+test('renaming a monitor leaves its downtime open', function () {
+    $user = User::factory()->create();
+    $monitor = Monitor::factory()->create(['user_id' => $user->id, 'type' => 'website', 'url' => 'https://example.com']);
+    $downtime = MonitorDowntime::factory()->create(['monitor_id' => $monitor->id, 'ended_at' => null]);
+
+    actingAs($user)->patch(route('monitors.update', $monitor), validWebsitePayload(['name' => 'New name']));
+
+    expect($downtime->refresh()->ended_at)->toBeNull();
+    Queue::assertNothingPushed();
+});
+
+test('changing the domain forgets what was known about the old one', function () {
+    $user = User::factory()->create();
+    $monitor = Monitor::factory()->create([
+        'user_id' => $user->id,
+        'type' => 'website',
+        'url' => 'https://example.com',
+        'domain_name' => 'example.com',
+        'domain_status' => DomainStatus::Registered,
+        'domain_source' => 'rdap',
+        'domain_expires_at' => '2027-06-15',
+        'ssl_status' => SslStatus::Valid,
+        'ssl_expires_at' => now()->addDays(60),
+    ]);
+
+    actingAs($user)->patch(route('monitors.update', $monitor), validWebsitePayload(['url' => 'https://shop.example.com']));
+    expect($monitor->refresh()->domain_expires_at->toDateString())->toBe('2027-06-15')
+        ->and($monitor->ssl_status)->toBeNull();
+
+    actingAs($user)->patch(route('monitors.update', $monitor), validWebsitePayload(['url' => 'https://example.org']));
+    expect($monitor->refresh()->domain_expires_at)->toBeNull()
+        ->and($monitor->domain_status)->toBeNull();
+
+    Queue::assertPushed(RefreshMonitorDetailsJob::class, 2);
+});
+
+test('a domain expiration date entered by hand is shown right away', function () {
+    $user = User::factory()->create();
+
+    actingAs($user)->post(route('monitors.store'), validWebsitePayload(['domain_manual_expires_at' => '2027-01-10']));
+
+    $monitor = Monitor::sole();
+    expect($monitor->domain_expires_at->toDateString())->toBe('2027-01-10')
+        ->and($monitor->domain_source)->toBe('manual');
+
+    actingAs($user)->patch(route('monitors.update', $monitor), validWebsitePayload(['domain_manual_expires_at' => null]));
+    expect($monitor->refresh()->domain_expires_at)->toBeNull();
+});
+
+test('the 30 day bar shows overlapping downtimes and days without data', function () {
+    $this->travelTo('2026-09-30 12:00');
+    $user = User::factory()->create();
+    $monitor = Monitor::factory()->create(['user_id' => $user->id]);
+    MonitorDowntime::factory()->create(['monitor_id' => $monitor->id, 'started_at' => '2026-08-20 10:00', 'ended_at' => '2026-09-03 10:00']);
+
+    foreach (['2026-09-28', '2026-09-29', '2026-09-30'] as $date) {
+        MonitorDailyStat::create(['monitor_id' => $monitor->id, 'date' => $date, 'checks_count' => 10, 'failed_checks_count' => 0, 'response_time_total' => 100]);
+    }
+
+    actingAs($user)->get(route('monitors.index'))->assertInertia(fn (Assert $page) => $page
+        ->has('monitors.0.daily_status', 30)
+        ->where('monitors.0.daily_status.0', ['date' => '2026-09-01', 'status' => 'down'])
+        ->where('monitors.0.daily_status.2.status', 'down')
+        ->where('monitors.0.daily_status.3.status', 'none')
+        ->where('monitors.0.daily_status.29', ['date' => '2026-09-30', 'status' => 'up']));
+});
+
+test('the monitors list does not run queries for every monitor', function () {
+    $user = User::factory()->create();
+    $countQueries = function () use ($user) {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        actingAs($user)->get(route('monitors.index'))->assertSuccessful();
+
+        return count(DB::getQueryLog());
+    };
+
+    Monitor::factory()->has(MonitorCheck::factory()->count(2), 'checks')->create(['user_id' => $user->id]);
+    $single = $countQueries();
+    Monitor::factory()->count(10)->has(MonitorCheck::factory()->count(2), 'checks')->create(['user_id' => $user->id]);
+
+    expect($countQueries())->toBe($single);
 });

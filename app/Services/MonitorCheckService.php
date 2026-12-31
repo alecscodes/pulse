@@ -4,9 +4,14 @@ namespace App\Services;
 
 use App\Models\Monitor;
 use App\Models\MonitorCheck;
+use App\Models\MonitorDailyStat;
+use Illuminate\Http\Client\Pool;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Process;
+use Symfony\Component\HttpFoundation\IpUtils;
+use Throwable;
 
 /**
  * Performs HTTP checks and optional content validation for monitors.
@@ -20,18 +25,38 @@ class MonitorCheckService
 {
     private const int TIMEOUT = 30;
 
+    private const int CONNECT_TIMEOUT = 10;
+
     private const int CONNECTIVITY_TIMEOUT = 5;
 
+    /** Unrelated operators, so a single outage or a blocked site is not mistaken for being offline. */
+    private const array CONNECTIVITY_TARGETS = [
+        'https://www.google.com/generate_204',
+        'https://www.cloudflare.com/cdn-cgi/trace',
+        'https://www.apple.com/library/test/success.html',
+    ];
+
     /**
-     * Check if internet connectivity is available.
+     * Whether this server can reach the internet: any answer from any target is enough.
      */
     public function checkConnectivity(): bool
     {
-        try {
-            return Http::timeout(self::CONNECTIVITY_TIMEOUT)->get('https://www.google.com')->successful();
-        } catch (\Exception $e) {
-            return false;
-        }
+        $responses = Http::pool(fn (Pool $pool) => array_map(
+            fn (string $url) => $pool->timeout(self::CONNECTIVITY_TIMEOUT)->get($url),
+            self::CONNECTIVITY_TARGETS,
+        ));
+
+        return array_any($responses, fn ($response) => $response instanceof Response);
+    }
+
+    /**
+     * Whether the monitor's target is on the local network, where being offline is no excuse for not answering.
+     */
+    public function isLocalTarget(Monitor $monitor): bool
+    {
+        $host = $monitor->type === 'ip' ? trim($monitor->url) : trim((string) parse_url($monitor->url, PHP_URL_HOST), '[]');
+
+        return $host === 'localhost' || (filter_var($host, FILTER_VALIDATE_IP) !== false && IpUtils::isPrivateIp($host));
     }
 
     /**
@@ -65,12 +90,8 @@ class MonitorCheckService
                 $result['error_message'] = "HTTP {$response->status()}";
                 $result['status'] = 'down';
             }
-        } catch (\Exception $e) {
+        } catch (Throwable $e) {
             $result = $this->handleException($monitor, $e, $startTime);
-        }
-
-        if ($result['status'] === 'down') {
-            $this->log('warning', 'Monitor is down', $monitor, ['status_code' => $result['status_code'], 'error_message' => $result['error_message']]);
         }
 
         return $result;
@@ -95,7 +116,6 @@ class MonitorCheckService
         $result['status'] = $code === 0 ? 'up' : 'down';
         if ($result['status'] === 'down') {
             $result['error_message'] = 'Ping failed or host unreachable';
-            $this->log('warning', 'Monitor is down', $monitor, ['error_message' => $result['error_message']]);
         }
 
         return $result;
@@ -106,7 +126,7 @@ class MonitorCheckService
      */
     public function createCheck(Monitor $monitor, array $checkResult): MonitorCheck
     {
-        return MonitorCheck::create([
+        $check = MonitorCheck::create([
             'monitor_id' => $monitor->id,
             'status' => $checkResult['status'],
             'response_time' => $checkResult['response_time'],
@@ -115,6 +135,10 @@ class MonitorCheckService
             'content_valid' => $checkResult['content_valid'],
             'checked_at' => now(),
         ]);
+
+        MonitorDailyStat::record($check);
+
+        return $check;
     }
 
     /**
@@ -134,9 +158,9 @@ class MonitorCheckService
     /**
      * Make HTTP request based on monitor configuration.
      */
-    private function makeRequest(Monitor $monitor)
+    private function makeRequest(Monitor $monitor): Response
     {
-        $request = Http::timeout(self::TIMEOUT);
+        $request = Http::connectTimeout(self::CONNECT_TIMEOUT)->timeout(self::TIMEOUT);
 
         if (! empty($monitor->headers)) {
             $request = $request->withHeaders($monitor->headers);
@@ -147,7 +171,25 @@ class MonitorCheckService
 
         return $method === 'post'
             ? $request->post($monitor->url, $parameters)
-            : $request->get($monitor->url, $parameters);
+            : $request->get($this->appendQuery($monitor->url, $parameters));
+    }
+
+    /**
+     * Add the monitor's parameters to the ones already in its URL. Passing them to the HTTP client would
+     * replace the URL's own query string.
+     *
+     * @param  array<string, string>  $parameters
+     */
+    private function appendQuery(string $url, array $parameters): string
+    {
+        if ($parameters === []) {
+            return $url;
+        }
+
+        [$base, $fragment] = array_pad(explode('#', $url, 2), 2, null);
+        $separator = str_contains($base, '?') ? '&' : '?';
+
+        return $base.$separator.http_build_query($parameters).($fragment === null ? '' : "#{$fragment}");
     }
 
     /**
@@ -311,7 +353,7 @@ class MonitorCheckService
     /**
      * Handle exception during monitor check.
      */
-    private function handleException(Monitor $monitor, \Exception $e, float $startTime): array
+    private function handleException(Monitor $monitor, Throwable $e, float $startTime): array
     {
         $result = $this->getDefaultResult();
         $result['response_time'] = $this->calculateResponseTime($startTime);
@@ -325,7 +367,6 @@ class MonitorCheckService
         }
 
         $result['status'] = 'down';
-        $this->log('error', 'Monitor check failed', $monitor, ['error' => $e->getMessage()]);
 
         return $result;
     }
@@ -333,7 +374,7 @@ class MonitorCheckService
     /**
      * Check if an exception represents a temporary system error that should not mark monitor as down.
      */
-    private function isTemporarySystemError(\Exception $e): bool
+    private function isTemporarySystemError(Throwable $e): bool
     {
         return str_contains($e->getMessage(), 'proc_open') ||
             str_contains($e->getMessage(), 'posix_spawn') ||

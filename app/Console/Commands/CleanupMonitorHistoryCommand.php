@@ -13,21 +13,23 @@ class CleanupMonitorHistoryCommand extends Command
 
     protected $description = 'Delete old monitor check history';
 
+    /** Rows per query, below the parameter limit of every database. */
+    private const int BATCH_SIZE = 1000;
+
     public function handle(): int
     {
         $cutoff = now()->subDays((int) Setting::get('monitor_check_retention_days', 30));
-        $count = MonitorCheck::where('checked_at', '<', $cutoff)->count();
+        $count = 0;
 
-        if ($count === 0) {
-            $this->info('No monitor history to clean up.');
+        do {
+            $deleted = MonitorCheck::whereKey(
+                MonitorCheck::where('checked_at', '<', $cutoff)->limit(self::BATCH_SIZE)->pluck('id')
+            )->delete();
 
-            return self::SUCCESS;
-        }
+            $count += $deleted;
+        } while ($deleted > 0);
 
-        MonitorCheck::where('checked_at', '<', $cutoff)
-            ->chunkById(1000, fn ($records) => $records->each->delete());
-
-        $this->info("Deleted {$count} monitor history records.");
+        $this->info($count === 0 ? 'No monitor history to clean up.' : "Deleted {$count} monitor history records.");
 
         if ($this->option('vacuum') && config('database.default') === 'sqlite') {
             DB::statement('VACUUM');

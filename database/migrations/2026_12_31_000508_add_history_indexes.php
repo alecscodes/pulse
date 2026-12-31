@@ -1,0 +1,36 @@
+<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends Migration
+{
+    /**
+     * Run the migrations.
+     */
+    public function up(): void
+    {
+        Schema::table('monitor_downtimes', function (Blueprint $table) {
+            $table->index(['monitor_id', 'ended_at']);
+        });
+
+        Schema::table('monitor_checks', function (Blueprint $table) {
+            $table->index('checked_at');
+        });
+    }
+
+    /**
+     * Reverse the migrations.
+     */
+    public function down(): void
+    {
+        Schema::table('monitor_downtimes', function (Blueprint $table) {
+            $table->dropIndex(['monitor_id', 'ended_at']);
+        });
+
+        Schema::table('monitor_checks', function (Blueprint $table) {
+            $table->dropIndex(['checked_at']);
+        });
+    }
+};
