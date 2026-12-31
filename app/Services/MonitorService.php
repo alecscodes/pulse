@@ -28,6 +28,9 @@ class MonitorService
         'ssl_notified_threshold',
     ];
 
+    /**
+     * Create a new service instance.
+     */
     public function __construct(
         private DomainExpirationService $domains,
         private MonitorStatusService $status,
@@ -66,6 +69,9 @@ class MonitorService
         return $monitor;
     }
 
+    /**
+     * Clear what was looked up for the previous address.
+     */
     private function forgetOldAddress(Monitor $monitor, bool $isMoved): void
     {
         if (! $monitor->exists || ! $isMoved) {

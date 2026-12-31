@@ -15,6 +15,9 @@ use Illuminate\Support\Facades\Log;
 
 class DomainExpirationService
 {
+    /**
+     * Create a new service instance.
+     */
     public function __construct(
         private PublicSuffixList $suffixes,
         private RdapClient $rdap,

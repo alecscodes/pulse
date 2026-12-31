@@ -205,6 +205,8 @@ class MonitorController extends Controller
     }
 
     /**
+     * Turn stored headers or parameters into the rows of the form.
+     *
      * @param  array<string, string>|null  $values
      * @return list<array{key: string, value: string}>
      */
@@ -216,6 +218,9 @@ class MonitorController extends Controller
             ->all();
     }
 
+    /**
+     * Authorize the action, and log the attempt when it is denied.
+     */
     private function authorizeOrLog(string $ability, Monitor $monitor, string $message): void
     {
         try {

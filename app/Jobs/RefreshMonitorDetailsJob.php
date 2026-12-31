@@ -19,10 +19,16 @@ class RefreshMonitorDetailsJob implements ShouldQueue
 
     public int $timeout = 120;
 
+    /**
+     * Create a new job instance.
+     */
     public function __construct(
         public int $monitorId
     ) {}
 
+    /**
+     * Execute the job.
+     */
     public function handle(DomainExpirationService $domains, SslCheckService $certificates): void
     {
         $monitor = Monitor::find($this->monitorId);

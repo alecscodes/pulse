@@ -11,6 +11,9 @@ class SetAdminCommand extends Command
 
     protected $description = 'Give or remove administrator rights (logs, notifications, registration, banned IPs)';
 
+    /**
+     * Execute the console command.
+     */
     public function handle(): int
     {
         $user = User::where('email', $this->argument('email'))->first();

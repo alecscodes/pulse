@@ -85,6 +85,8 @@ class SslCheckService
     }
 
     /**
+     * Get the certificate the server presents.
+     *
      * @return array{OpenSSLCertificate|null, string|null, bool} the certificate, why there is none, and whether verification rejected it
      */
     private function fetchCertificate(string $host, int $port, bool $verify): array
@@ -128,6 +130,8 @@ class SslCheckService
     }
 
     /**
+     * Get the stream options for the TLS connection.
+     *
      * @return array<string, mixed>
      */
     protected function tlsOptions(string $host, bool $verify): array
@@ -140,6 +144,9 @@ class SslCheckService
         ];
     }
 
+    /**
+     * Turn a certificate into a result.
+     */
     private function describe(OpenSSLCertificate $certificate, ?string $verificationError): SslCheckResult
     {
         $details = openssl_x509_parse($certificate);

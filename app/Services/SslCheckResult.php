@@ -7,6 +7,9 @@ use Illuminate\Support\Carbon;
 
 final readonly class SslCheckResult
 {
+    /**
+     * Create a new result.
+     */
     public function __construct(
         public SslStatus $status,
         public ?string $issuer = null,

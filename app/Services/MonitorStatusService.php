@@ -12,16 +12,23 @@ use Illuminate\Support\Facades\Log;
 
 class MonitorStatusService
 {
-    /** A failure is confirmed by this many more checks before anyone is alerted. */
+    /**
+     * A failure is confirmed by this many more checks before anyone is alerted.
+     */
     private const int CONFIRMATIONS = 3;
 
     private const int CONFIRMATION_DELAY = 3;
 
     private const int REMINDER_INTERVAL = 600;
 
-    /** How often a failed alert is tried again while the monitor is down. */
+    /**
+     * How often a failed alert is tried again while the monitor is down.
+     */
     private const int ALERT_RETRY_INTERVAL = 60;
 
+    /**
+     * Create a new service instance.
+     */
     public function __construct(
         protected MonitorCheckService $checkService,
         protected TelegramNotificationService $notificationService
@@ -43,6 +50,9 @@ class MonitorStatusService
         return $due->count();
     }
 
+    /**
+     * Determine if it is time to check the monitor.
+     */
     private function isDue(Monitor $monitor): bool
     {
         $lastCheckedAt = $monitor->latestCheck?->checked_at;
@@ -119,6 +129,9 @@ class MonitorStatusService
         };
     }
 
+    /**
+     * Record a confirmed downtime and send the first alert.
+     */
     private function openDowntime(Monitor $monitor, Carbon $startedAt, ?string $error): MonitorDowntime
     {
         $downtime = MonitorDowntime::create([
@@ -213,6 +226,9 @@ class MonitorStatusService
         return $closed;
     }
 
+    /**
+     * Log that this server is offline, at most every 10 minutes.
+     */
     private function logOffline(): void
     {
         if (Cache::add('offline_logged', true, now()->addMinutes(10))) {

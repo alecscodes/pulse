@@ -22,10 +22,16 @@ class IpBanService
         | \.\./
     ~x';
 
+    /**
+     * Create a new service instance.
+     */
     public function __construct(
         protected LogService $logService
     ) {}
 
+    /**
+     * Determine if the visitor is banned.
+     */
     public function isBanned(Request $request): bool
     {
         $ip = $this->visitorIp($request);
@@ -63,6 +69,9 @@ class IpBanService
         return true;
     }
 
+    /**
+     * Count a failed login, and ban the visitor after too many.
+     */
     public function recordFailedLogin(Request $request): bool
     {
         $ip = $this->visitorIp($request);
@@ -103,6 +112,9 @@ class IpBanService
         }
     }
 
+    /**
+     * Lift the ban of an IP address.
+     */
     public function unban(string $ip): bool
     {
         $deleted = DB::table('banned_ips')->where('ip', $ip)->delete() > 0;
@@ -115,6 +127,9 @@ class IpBanService
         return $deleted;
     }
 
+    /**
+     * Lift every ban.
+     */
     public function unbanAll(): int
     {
         $ips = DB::table('banned_ips')->pluck('ip');
@@ -127,6 +142,9 @@ class IpBanService
         return $count;
     }
 
+    /**
+     * Remove the bans that have expired.
+     */
     public function unbanExpired(): int
     {
         $cutoff = now()->subDays(self::BAN_DAYS);
@@ -164,6 +182,9 @@ class IpBanService
         return filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false ? $ip : null;
     }
 
+    /**
+     * Get the cache key that counts the failed logins of an IP address.
+     */
     private function failedLoginsKey(string $ip): string
     {
         return "failed_login_{$ip}";

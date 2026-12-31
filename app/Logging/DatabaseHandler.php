@@ -12,6 +12,9 @@ use Monolog\LogRecord;
 
 class DatabaseHandler extends AbstractProcessingHandler
 {
+    /**
+     * Create a new handler instance.
+     */
     public function __construct(
         private ?Request $request = null,
         int|string|Level $level = Level::Debug,
@@ -38,6 +41,9 @@ class DatabaseHandler extends AbstractProcessingHandler
         ]);
     }
 
+    /**
+     * Get the category of the record, the log channel when it has none.
+     */
     protected function extractCategory(LogRecord $record): string
     {
         return $record->context['category']
@@ -45,6 +51,9 @@ class DatabaseHandler extends AbstractProcessingHandler
             ?? $record->channel;
     }
 
+    /**
+     * Get the context to store, without the category that has its own column.
+     */
     protected function formatContext(LogRecord $record): ?array
     {
         $context = $record->context;

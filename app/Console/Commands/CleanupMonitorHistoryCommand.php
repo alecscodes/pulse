@@ -13,9 +13,14 @@ class CleanupMonitorHistoryCommand extends Command
 
     protected $description = 'Delete old monitor check history';
 
-    /** Rows per query, below the parameter limit of every database. */
+    /**
+     * Rows per query, below the parameter limit of every database.
+     */
     private const int BATCH_SIZE = 1000;
 
+    /**
+     * Execute the console command.
+     */
     public function handle(): int
     {
         $cutoff = now()->subDays((int) Setting::get('monitor_check_retention_days', 30));

@@ -28,6 +28,9 @@ class MonitorDailyStat extends Model
         'response_time_total',
     ];
 
+    /**
+     * Get the monitor that owns the totals.
+     */
     public function monitor(): BelongsTo
     {
         return $this->belongsTo(Monitor::class);
@@ -38,6 +41,7 @@ class MonitorDailyStat extends Model
      */
     public static function record(MonitorCheck $check): void
     {
+        $table = (new self)->getTable();
         $isDown = $check->status === 'down';
         $values = [
             'checks_count' => 1,
@@ -49,7 +53,7 @@ class MonitorDailyStat extends Model
             ['monitor_id' => $check->monitor_id, 'date' => $check->checked_at->toDateString(), ...$values],
             ['monitor_id', 'date'],
             collect($values)
-                ->map(fn (int $value, string $column) => DB::raw("monitor_daily_stats.{$column} + {$value}"))
+                ->map(fn (int $value, string $column) => DB::raw("{$table}.{$column} + {$value}"))
                 ->all(),
         );
     }

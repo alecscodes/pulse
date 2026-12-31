@@ -23,6 +23,9 @@ class Log extends Model
         'user_agent',
     ];
 
+    /**
+     * Get the attributes that should be cast.
+     */
     protected function casts(): array
     {
         return [
@@ -32,21 +35,33 @@ class Log extends Model
         ];
     }
 
+    /**
+     * Get the user that caused the log.
+     */
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
     }
 
+    /**
+     * Only logs of the category.
+     */
     public function scopeByCategory(Builder $query, string $category): Builder
     {
         return $query->where('category', $category);
     }
 
+    /**
+     * Only logs of the level.
+     */
     public function scopeByLevel(Builder $query, string $level): Builder
     {
         return $query->where('level', $level);
     }
 
+    /**
+     * Only logs of the user.
+     */
     public function scopeByUser(Builder $query, ?int $userId): Builder
     {
         if ($userId === null) {
@@ -56,6 +71,9 @@ class Log extends Model
         return $query->where('user_id', $userId);
     }
 
+    /**
+     * Only logs about the monitor.
+     */
     public function scopeByMonitor(Builder $query, int $monitorId): Builder
     {
         return $query->where('context->monitor_id', $monitorId);

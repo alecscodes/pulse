@@ -67,6 +67,8 @@ class PublicSuffixList
     }
 
     /**
+     * Get the rules of the list.
+     *
      * @return array<string, true>
      */
     private function rules(): array
@@ -88,6 +90,9 @@ class PublicSuffixList
         return $this->rules = $rules;
     }
 
+    /**
+     * Get the ASCII form of a rule.
+     */
     private function toAscii(string $rule): string
     {
         if (mb_check_encoding($rule, 'ASCII')) {

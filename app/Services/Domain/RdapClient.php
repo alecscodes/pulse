@@ -51,6 +51,9 @@ class RdapClient
         'li' => 'https://rdap.nic.li/',
     ];
 
+    /**
+     * Look up a domain at its registry.
+     */
     public function lookup(string $domain): DomainLookupResult
     {
         $server = $this->serverFor($domain);
@@ -76,6 +79,9 @@ class RdapClient
         return $this->parse($response->json(), $server);
     }
 
+    /**
+     * Ask the server about the domain.
+     */
     private function request(string $server, string $domain): Response
     {
         $send = fn () => Http::accept('application/rdap+json')
@@ -96,6 +102,8 @@ class RdapClient
     }
 
     /**
+     * Read the status and the dates out of an RDAP response.
+     *
      * @param  array<string, mixed>  $data
      */
     private function parse(array $data, string $server): DomainLookupResult
@@ -145,6 +153,9 @@ class RdapClient
             || (in_array('autorenewperiod', $states, true) && in_array('clienthold', $states, true));
     }
 
+    /**
+     * Find the RDAP server of the domain's TLD.
+     */
     private function serverFor(string $domain): ?string
     {
         $tld = substr((string) strrchr($domain, '.'), 1);
@@ -179,6 +190,8 @@ class RdapClient
     }
 
     /**
+     * Download the RDAP server of every TLD.
+     *
      * @return array<string, string>
      */
     private function downloadServers(): array

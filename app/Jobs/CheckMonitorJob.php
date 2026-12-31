@@ -21,24 +21,36 @@ class CheckMonitorJob implements ShouldBeUniqueUntilProcessing, ShouldQueue
 
     public int $tries = 1;
 
-    /** Longer than the slowest check (request, browser validation and alert), shorter than retry_after. */
+    /**
+     * Longer than the slowest check (request, browser validation and alert), shorter than retry_after.
+     */
     public int $timeout = 150;
 
-    /** Frees the monitor again if the waiting job was lost. */
+    /**
+     * Frees the monitor again if the waiting job was lost.
+     */
     public int $uniqueFor = 300;
 
+    /**
+     * Create a new job instance.
+     */
     public function __construct(
         public int $monitorId,
         public int $failures = 0,
         public ?Carbon $failingSince = null,
     ) {}
 
+    /**
+     * Get the unique ID for the job.
+     */
     public function uniqueId(): string
     {
         return (string) $this->monitorId;
     }
 
     /**
+     * Get the middleware the job should pass through.
+     *
      * @return list<object>
      */
     public function middleware(): array
@@ -46,6 +58,9 @@ class CheckMonitorJob implements ShouldBeUniqueUntilProcessing, ShouldQueue
         return [(new WithoutOverlapping((string) $this->monitorId))->dontRelease()->expireAfter($this->timeout + 10)];
     }
 
+    /**
+     * Execute the job.
+     */
     public function handle(MonitorStatusService $statusService): void
     {
         $monitor = Monitor::active()->find($this->monitorId);

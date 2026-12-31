@@ -225,6 +225,9 @@ class Monitor extends Model
         ]);
     }
 
+    /**
+     * Get the current status of the monitor.
+     */
     public function status(): MonitorStatus
     {
         return match (true) {
@@ -261,6 +264,9 @@ class Monitor extends Model
         }, range($days - 1, 0));
     }
 
+    /**
+     * Get the latest check, with a query when withLatestCheck() was not used.
+     */
     private function latestCheckOrLoad(): ?MonitorCheck
     {
         return array_key_exists('latest_check_id', $this->attributes)
@@ -268,6 +274,9 @@ class Monitor extends Model
             : $this->checks()->latest('checked_at')->first();
     }
 
+    /**
+     * Only monitors that are not paused.
+     */
     public function scopeActive(Builder $query): void
     {
         $query->where('is_active', true);

@@ -7,6 +7,9 @@ use Illuminate\Support\Carbon;
 
 final readonly class DomainLookupResult
 {
+    /**
+     * Create a new result.
+     */
     public function __construct(
         public DomainStatus $status,
         public ?Carbon $expiresAt = null,
@@ -15,6 +18,9 @@ final readonly class DomainLookupResult
         public ?string $error = null,
     ) {}
 
+    /**
+     * Create the result of a lookup that failed.
+     */
     public static function failed(string $error, ?string $source = null, ?string $server = null): self
     {
         return new self(DomainStatus::Failed, source: $source, server: $server, error: $error);

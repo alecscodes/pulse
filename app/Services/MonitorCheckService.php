@@ -29,7 +29,9 @@ class MonitorCheckService
 
     private const int CONNECTIVITY_TIMEOUT = 5;
 
-    /** Unrelated operators, so a single outage or a blocked site is not mistaken for being offline. */
+    /**
+     * Unrelated operators, so a single outage or a blocked site is not mistaken for being offline.
+     */
     private const array CONNECTIVITY_TARGETS = [
         'https://www.google.com/generate_204',
         'https://www.cloudflare.com/cdn-cgi/trace',
@@ -97,7 +99,9 @@ class MonitorCheckService
         return $result;
     }
 
-    /** Check IP reachability by ping (Linux). */
+    /**
+     * Check IP reachability by ping (Linux).
+     */
     private function checkByPing(Monitor $monitor, float $startTime): array
     {
         $result = $this->getDefaultResult();

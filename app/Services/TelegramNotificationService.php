@@ -17,6 +17,9 @@ class TelegramNotificationService
 
     private const array RETRY_DELAYS = [500, 2000];
 
+    /**
+     * Determine if a bot token and a chat were saved.
+     */
     public function isConfigured(): bool
     {
         return filled(Setting::get('telegram_bot_token')) && filled(Setting::get('telegram_chat_id'));
@@ -64,12 +67,18 @@ class TelegramNotificationService
         return $response->successful();
     }
 
+    /**
+     * Determine if sending again may work.
+     */
     private function isTemporary(Throwable $exception): bool
     {
         return $exception instanceof ConnectionException
             || ($exception instanceof RequestException && ($exception->response->serverError() || $exception->response->tooManyRequests()));
     }
 
+    /**
+     * Log why a message was not delivered.
+     */
     private function logFailure(string $error): void
     {
         Log::channel('database')->error('Telegram notification failed', [
@@ -114,6 +123,9 @@ class TelegramNotificationService
         return "✅ The {$this->describe($monitor)} is back up. ⏰ It was down for approximately {$duration}.";
     }
 
+    /**
+     * Name the monitor in a message.
+     */
     private function describe(Monitor $monitor): string
     {
         return ($monitor->type === 'ip' ? 'IP ' : 'website ').e($monitor->url);

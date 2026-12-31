@@ -11,6 +11,9 @@ class LookupDomainCommand extends Command
 
     protected $description = 'Show when a domain expires according to its registry, without saving anything';
 
+    /**
+     * Execute the console command.
+     */
     public function handle(DomainExpirationService $domains): int
     {
         $rows = [];

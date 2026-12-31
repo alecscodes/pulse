@@ -20,10 +20,16 @@ class SendTelegramMessageJob implements ShouldQueue
     /** @var list<int> */
     public array $backoff = [60, 300, 900, 1800];
 
+    /**
+     * Create a new job instance.
+     */
     public function __construct(
         public string $message
     ) {}
 
+    /**
+     * Execute the job.
+     */
     public function handle(TelegramNotificationService $telegram): void
     {
         if ($telegram->isConfigured() && ! $telegram->sendNotification($this->message)) {

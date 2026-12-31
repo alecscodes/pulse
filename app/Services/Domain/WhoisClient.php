@@ -29,10 +29,16 @@ class WhoisClient
         'dk' => '--show-handles %s',
     ];
 
+    /**
+     * Create a new client instance.
+     */
     public function __construct(
         private WhoisParser $parser
     ) {}
 
+    /**
+     * Look up a domain at its registry.
+     */
     public function lookup(string $domain): DomainLookupResult
     {
         $tld = substr((string) strrchr($domain, '.'), 1);
@@ -73,6 +79,8 @@ class WhoisClient
     }
 
     /**
+     * Send a query to a WHOIS server.
+     *
      * @throws WhoisException
      */
     protected function query(string $server, string $query): string

@@ -13,6 +13,9 @@ class CheckSslCommand extends Command
 
     protected $description = 'Refresh the SSL certificate details of all active HTTPS monitors';
 
+    /**
+     * Execute the console command.
+     */
     public function handle(SslCheckService $certificates): int
     {
         $monitors = Monitor::active()->whereLike('url', 'https://%')->get();

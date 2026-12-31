@@ -44,6 +44,8 @@ trait ValidatesMonitorRequest
     }
 
     /**
+     * Get custom attributes for validator errors.
+     *
      * @return array<string, string>
      */
     public function attributes(): array
@@ -57,6 +59,9 @@ trait ValidatesMonitorRequest
         ];
     }
 
+    /**
+     * Prepare the monitor fields for validation.
+     */
     protected function prepareMonitorForValidation(): void
     {
         $this->merge([
@@ -66,6 +71,8 @@ trait ValidatesMonitorRequest
     }
 
     /**
+     * Fill in what the form left out, so every way of saving stores the same fields.
+     *
      * @param  array<string, mixed>  $validated
      * @return array<string, mixed>
      */
@@ -81,6 +88,9 @@ trait ValidatesMonitorRequest
         ];
     }
 
+    /**
+     * Add the rules that need more than one field.
+     */
     protected function withMonitorValidator(Validator $validator): void
     {
         $validator->sometimes(
@@ -96,6 +106,8 @@ trait ValidatesMonitorRequest
     }
 
     /**
+     * Turn the rows of the form into headers or parameters by name.
+     *
      * @param  array<int, array{key: string, value?: string|null}>|null  $pairs
      * @return array<string, string>
      */

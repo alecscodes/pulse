@@ -9,6 +9,9 @@ use Illuminate\Support\Carbon;
  */
 final readonly class NextCheck
 {
+    /**
+     * Create a new next check.
+     */
     public function __construct(
         public int $delay,
         public int $failures = 0,

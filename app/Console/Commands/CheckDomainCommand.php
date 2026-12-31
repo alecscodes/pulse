@@ -14,6 +14,9 @@ class CheckDomainCommand extends Command
 
     protected $description = 'Refresh the domain expiration date of all active monitors';
 
+    /**
+     * Execute the console command.
+     */
     public function handle(DomainExpirationService $domains): int
     {
         // Monitors of the same domain share one lookup.

@@ -43,6 +43,9 @@ class Setting extends Model
      */
     public const string LOADED_VALUES = 'settings.values';
 
+    /**
+     * Bootstrap the model.
+     */
     protected static function booted(): void
     {
         static::saved(fn () => app()->forgetInstance(self::LOADED_VALUES));

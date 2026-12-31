@@ -11,6 +11,9 @@ class SendExpiryDigestCommand extends Command
 
     protected $description = 'Send the morning summary of domains and SSL certificates that expire soon';
 
+    /**
+     * Execute the console command.
+     */
     public function handle(ExpiryDigestService $digest): int
     {
         if (! $this->option('force') && ! $digest->isDue()) {

@@ -67,6 +67,8 @@ class DashboardController extends Controller
     }
 
     /**
+     * Count the monitors whose domain or certificate expires soon.
+     *
      * @param  Collection<int, Monitor>  $monitors
      */
     private function countExpiring(Collection $monitors, string $daysAttribute): int

@@ -29,7 +29,9 @@ class WhoisParser
         'jul' => 7, 'aug' => 8, 'sep' => 9, 'oct' => 10, 'nov' => 11, 'dec' => 12,
     ];
 
-    /** Japanese registrars' domains (.co.jp): "[State]  Connected (2027/03/31)". */
+    /**
+     * Japanese registrars' domains (.co.jp): "[State]  Connected (2027/03/31)".
+     */
     private const string EXPIRY_IN_STATE = '/^[\s\[a-z.]*state\]\s*[^(]*\((?<value>\d{4}\/\d{2}\/\d{2})\)/i';
 
     private const string FREE = '/^\s*(?:domain\s+)?status:\s*(?:free|available)\b/mi';
@@ -38,6 +40,9 @@ class WhoisParser
 
     private const string REFUSED = '/\b(?:limit exceeded|exceeded (?:the|your|allowed)|too many (?:requests|queries|connections)|quota|rate limit|try again later|access denied|blacklisted|not authori[sz]ed)\b/i';
 
+    /**
+     * Read the status and the dates out of a WHOIS response.
+     */
     public function parse(string $response, string $domain, string $server): DomainLookupResult
     {
         $lines = preg_split('/\R/', $response) ?: [];
@@ -63,6 +68,8 @@ class WhoisParser
     }
 
     /**
+     * Find the expiration date.
+     *
      * @param  array<int, string>  $lines
      */
     private function expirationDate(array $lines): ?Carbon
@@ -119,12 +126,17 @@ class WhoisParser
         return checkdate($month, $day, $year) ? Carbon::create($year, $month, $day, 0, 0, 0, 'UTC') : null;
     }
 
+    /**
+     * Get the number of a month from its abbreviation.
+     */
     private function month(string $abbreviation): int
     {
         return self::MONTHS[strtolower($abbreviation)] ?? 0;
     }
 
     /**
+     * Get the states the response lists for the domain.
+     *
      * @param  array<int, string>  $lines
      * @return array<int, string>
      */
@@ -143,6 +155,8 @@ class WhoisParser
     }
 
     /**
+     * Determine if the response describes the domain.
+     *
      * @param  array<int, string>  $lines
      */
     private function describes(string $domain, array $lines): bool

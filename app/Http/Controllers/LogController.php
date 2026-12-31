@@ -14,6 +14,9 @@ use Inertia\Response;
 
 class LogController extends Controller
 {
+    /**
+     * Show the logs that match the filters.
+     */
     public function index(SearchLogsRequest $request): Response
     {
         $filters = $request->filters();
@@ -52,6 +55,9 @@ class LogController extends Controller
         ]);
     }
 
+    /**
+     * Delete the logs that match the filters.
+     */
     public function destroy(SearchLogsRequest $request): RedirectResponse
     {
         $filters = $request->filters();
