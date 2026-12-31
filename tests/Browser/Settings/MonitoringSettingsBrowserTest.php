@@ -4,7 +4,7 @@ use App\Models\Setting;
 use App\Models\User;
 
 it('can view monitoring settings page in browser', function () {
-    $user = User::factory()->withoutTwoFactor()->create([
+    $user = User::factory()->admin()->withoutTwoFactor()->create([
         'email' => 'test@example.com',
         'password' => 'password',
     ]);
@@ -20,7 +20,7 @@ it('can view monitoring settings page in browser', function () {
 });
 
 it('can update monitoring settings through browser', function () {
-    $user = User::factory()->create([
+    $user = User::factory()->admin()->create([
         'email' => 'test@example.com',
         'password' => 'password',
     ]);
@@ -34,7 +34,7 @@ it('can update monitoring settings through browser', function () {
 
     $page->type('telegram_bot_token', 'test-bot-token')
         ->type('telegram_chat_id', 'test-chat-id')
-        ->click('Update Settings')
+        ->click('Save')
         ->assertSee('Monitoring settings updated successfully')
         ->assertPathIs('/settings/monitoring');
 

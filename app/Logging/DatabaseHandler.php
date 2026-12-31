@@ -5,6 +5,7 @@ namespace App\Logging;
 use App\Models\Log;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Str;
 use Monolog\Handler\AbstractProcessingHandler;
 use Monolog\Level;
 use Monolog\LogRecord;
@@ -24,14 +25,16 @@ class DatabaseHandler extends AbstractProcessingHandler
      */
     protected function write(LogRecord $record): void
     {
+        $userAgent = $this->request?->userAgent();
+
         Log::create([
             'level' => strtolower($record->level->getName()),
-            'category' => $this->extractCategory($record),
+            'category' => Str::limit($this->extractCategory($record), 97),
             'message' => $record->message,
             'context' => $this->formatContext($record),
             'user_id' => Auth::id(),
             'ip_address' => $this->request?->ip(),
-            'user_agent' => $this->request?->userAgent(),
+            'user_agent' => $userAgent === null ? null : Str::limit(mb_scrub($userAgent), 250),
         ]);
     }
 

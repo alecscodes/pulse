@@ -11,8 +11,8 @@ use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Log;
-use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
+use Illuminate\Support\Facades\Auth;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -21,8 +21,7 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        $middleware->trustProxies(at: '*');
-        $middleware->prepend(CloudflareClientIp::class);
+        $middleware->append(CloudflareClientIp::class);
         $middleware->encryptCookies(except: ['appearance', 'sidebar_state']);
 
         $middleware->web(prepend: [
@@ -42,52 +41,14 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
-        $exceptions->render(function (Throwable $e, Request $request) {
+        $exceptions->render(function (HttpExceptionInterface $e, Request $request) {
             $service = app(IpBanService::class);
-
-            // If IP is already banned, return 403 immediately
-            if ($service->isBanned($request)) {
-                return response('Access denied', 403);
-            }
-
             $path = $request->path();
 
-            // Handle storage paths - ban if file doesn't exist
-            if (str_starts_with($path, 'storage/')) {
-                $filePath = storage_path('app/public/'.ltrim(substr($path, 8), '/'));
-
-                if (! file_exists($filePath)) {
-                    Log::channel('database')->warning('Suspicious path access attempt', [
-                        'category' => 'security',
-                        'path' => $path,
-                    ]);
-
-                    $service->ban($request, "Non-existent storage file: {$path}");
-
-                    return response('Access denied', 403);
-                }
-
-                // File exists - let normal 404 handling proceed
+            if (! in_array($e->getStatusCode(), [403, 404], true) || Auth::check() || ! $service->isSuspiciousPath($path)) {
                 return null;
             }
 
-            // Handle non-storage paths - only process 404 exceptions
-            if (! ($e instanceof NotFoundHttpException)) {
-                return null;
-            }
-
-            // Check if path should be banned
-            if (! $service->shouldBanPath($path)) {
-                return null;
-            }
-
-            Log::channel('database')->warning('Suspicious path access attempt', [
-                'category' => 'security',
-                'path' => $path,
-            ]);
-
-            $service->ban($request, "Non-existent route: {$path}");
-
-            return response('Access denied', 403);
+            return $service->ban($request, "Suspicious path: {$path}") ? response('Access denied', 403) : null;
         });
     })->create();

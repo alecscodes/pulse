@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\Setting;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
@@ -45,6 +46,8 @@ class HandleInertiaRequests extends Middleware
             'auth' => [
                 'user' => $request->user(),
             ],
+            // Asks an administrator's browser for its timezone until one is set.
+            'needsTimezone' => $request->user()?->is_admin && Setting::get('timezone') === null,
             'flash' => [
                 'updateResult' => $request->session()->get('updateResult'),
             ],

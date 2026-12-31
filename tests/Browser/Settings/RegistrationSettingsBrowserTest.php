@@ -4,7 +4,7 @@ use App\Models\Setting;
 use App\Models\User;
 
 it('can view registration settings page in browser', function () {
-    $user = User::factory()->withoutTwoFactor()->create([
+    $user = User::factory()->admin()->withoutTwoFactor()->create([
         'email' => 'test@example.com',
         'password' => 'password',
     ]);
@@ -20,7 +20,7 @@ it('can view registration settings page in browser', function () {
 });
 
 it('can enable registration through browser', function () {
-    $user = User::factory()->create([
+    $user = User::factory()->admin()->create([
         'email' => 'test@example.com',
         'password' => 'password',
     ]);
@@ -33,7 +33,7 @@ it('can enable registration through browser', function () {
         ->assertNoJavascriptErrors();
 
     $page->check('registration_enabled')
-        ->click('Update Settings')
+        ->click('Save')
         ->assertSee('Registration settings updated successfully')
         ->assertPathIs('/settings/registration');
 
@@ -41,7 +41,7 @@ it('can enable registration through browser', function () {
 });
 
 it('can disable registration through browser', function () {
-    $user = User::factory()->create([
+    $user = User::factory()->admin()->create([
         'email' => 'test@example.com',
         'password' => 'password',
     ]);
@@ -55,7 +55,7 @@ it('can disable registration through browser', function () {
         ->assertNoJavascriptErrors();
 
     $page->uncheck('registration_enabled')
-        ->click('Update Settings')
+        ->click('Save')
         ->assertSee('Registration settings updated successfully');
 
     expect(filter_var(Setting::get('registration_enabled'), FILTER_VALIDATE_BOOLEAN))->toBeFalse();
