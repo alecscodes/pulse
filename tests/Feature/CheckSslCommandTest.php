@@ -157,8 +157,9 @@ test('ssl:check command sends notification for expired certificates', function (
 });
 
 test('ssl:check command works with real valid SSL certificate', function () {
+    [$server, $url] = startTlsServer(certificateDays: 90);
     $monitor = Monitor::factory()->create([
-        'url' => 'https://github.com',
+        'url' => $url,
         'is_active' => true,
     ]);
 
@@ -182,8 +183,9 @@ test('ssl:check command works with real valid SSL certificate', function () {
 });
 
 test('ssl:check command works with real expired SSL certificate', function () {
+    [$server, $url] = startTlsServer(certificateDays: 0);
     $monitor = Monitor::factory()->create([
-        'url' => 'https://expired.badssl.com',
+        'url' => $url,
         'is_active' => true,
     ]);
 

@@ -1,6 +1,8 @@
 <?php
 
+use Illuminate\Contracts\Process\InvokedProcess;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Process;
 use Tests\TestCase;
 
 /*
@@ -50,7 +52,15 @@ expect()->extend('toBeOne', function () {
 |
 */
 
-function something()
+/**
+ * Start a local HTTPS server that runs for as long as the result is kept. With 0 days its certificate has expired.
+ *
+ * @return array{InvokedProcess, string} the server and its address
+ */
+function startTlsServer(int $certificateDays): array
 {
-    // ..
+    $server = Process::start([PHP_BINARY, __DIR__.'/Fixtures/tls-server.php', (string) $certificateDays]);
+    $server->waitUntil(fn (string $type, string $output): bool => str_starts_with($output, 'https://'));
+
+    return [$server, $server->output()];
 }
