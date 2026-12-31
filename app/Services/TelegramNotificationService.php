@@ -13,11 +13,11 @@ use Throwable;
 
 class TelegramNotificationService
 {
-    public const string DOWN_SENT = 'Downtime alert sent';
+    public const string DOWN_SENT = 'Alert sent on Telegram';
 
-    public const string REMINDER_SENT = 'Downtime reminder sent';
+    public const string REMINDER_SENT = 'Reminder sent on Telegram';
 
-    public const string RECOVERY_SENT = 'Recovery message sent';
+    public const string RECOVERY_SENT = 'Recovery sent on Telegram';
 
     private const int TIMEOUT = 10;
 

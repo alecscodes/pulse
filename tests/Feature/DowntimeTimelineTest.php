@@ -5,6 +5,7 @@ use App\Models\Log;
 use App\Models\Monitor;
 use App\Models\MonitorCheck;
 use App\Models\MonitorDowntime;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Sleep;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -108,6 +109,21 @@ test('a recovery message that was late shows when it was delivered', function ()
         ->and(last(telegramMessages()))->toBe('✅ The website https://site.test is back up. ⏰ It was down for approximately 00:14:00.');
 });
 
+test('a late recovery message is tried again only when it was not delivered', function () {
+    goDown();
+    $this->siteStatus = 200;
+    $this->telegramStatus = 400;
+    workAt('10:15:00');
+    expect(DB::table('jobs')->count())->toBe(1);
+
+    workAt('10:16:00');
+    expect(DB::table('jobs')->value('available_at'))->toBe(now()->addMinutes(1)->timestamp);
+
+    $this->telegramStatus = 200;
+    workAt('10:17:00');
+    expect(DB::table('jobs')->count())->toBe(0);
+});
+
 test('a downtime that ended without an answer is not shown as a recovery', function () {
     goDown();
     $this->travelTo('2026-09-23 10:05:00');
@@ -132,7 +148,7 @@ test('start and end stay when the checks and logs were cleaned up', function () 
 
 test('messages about another downtime are left out', function () {
     MonitorDowntime::factory()->create(['id' => 999, 'started_at' => '2026-09-23 10:01:00']);
-    Log::factory()->create(['category' => 'monitor', 'message' => 'Downtime reminder sent', 'context' => ['downtime_id' => 999], 'created_at' => '2026-09-23 10:01:05']);
+    Log::factory()->create(['category' => 'monitor', 'message' => 'Reminder sent on Telegram', 'context' => ['downtime_id' => 999], 'created_at' => '2026-09-23 10:01:05']);
     goDown();
 
     expect(array_column(shownSteps(), 'title'))->not->toContain('Reminder sent on Telegram');

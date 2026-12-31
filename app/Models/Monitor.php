@@ -249,17 +249,17 @@ class Monitor extends Model
     public function dailyStatus(int $days): array
     {
         $checkedDays = $this->dailyStats->keyBy('date');
+        $downPeriods = $this->downPeriods();
 
-        return array_map(function (int $daysAgo) use ($checkedDays) {
+        return array_map(function (int $daysAgo) use ($checkedDays, $downPeriods) {
             $day = today()->subDays($daysAgo);
-
-            $wasDown = $this->downtimes->contains(fn (MonitorDowntime $downtime) => $downtime->started_at < $day->copy()->addDay()
-                && ($downtime->ended_at ?? now()) >= $day);
+            $from = $day->getTimestamp();
+            $to = $day->copy()->addDay()->getTimestamp();
 
             return [
                 'date' => $day->toDateString(),
                 'status' => match (true) {
-                    $wasDown => 'down',
+                    array_any($downPeriods, fn (array $period) => $period['from'] < $to && $period['to'] >= $from) => 'down',
                     $checkedDays->has($day->toDateString()) => 'up',
                     default => 'none',
                 },
@@ -273,28 +273,39 @@ class Monitor extends Model
      */
     public function uptime(int $days): ?float
     {
-        $firstDay = today()->subDays($days - 1);
+        $downPeriods = $this->downPeriods();
         $checkedSeconds = 0;
         $downSeconds = 0;
 
-        foreach ($this->dailyStats as $stat) {
+        foreach ($this->dailyStats->where('date', '>=', today()->subDays($days - 1)->toDateString()) as $stat) {
             $day = Carbon::parse($stat->date);
+            $from = $day->max($this->created_at)->getTimestamp();
+            $to = $day->copy()->addDay()->min(now())->getTimestamp();
+            $checkedSeconds += $to - $from;
 
-            if ($day < $firstDay) {
-                continue;
-            }
-
-            $from = $day->max($this->created_at);
-            $to = $day->copy()->addDay()->min(now());
-            $checkedSeconds += $from->diffInSeconds($to);
-
-            foreach ($this->downtimes as $downtime) {
-                $downSeconds += max(0, $from->max($downtime->started_at)->diffInSeconds($to->min($downtime->ended_at ?? now())));
+            foreach ($downPeriods as $period) {
+                $downSeconds += max(0, min($to, $period['to']) - max($from, $period['from']));
             }
         }
 
         // Rounded down, so a short downtime never reads as 100%.
         return $checkedSeconds > 0 ? floor(10000 * ($checkedSeconds - $downSeconds) / $checkedSeconds) / 100 : null;
+    }
+
+    /**
+     * Get the downtimes as timestamps, which compare much faster than dates.
+     *
+     * @return list<array{from: int, to: int}>
+     */
+    private function downPeriods(): array
+    {
+        return $this->downtimes
+            ->map(fn (MonitorDowntime $downtime) => [
+                'from' => $downtime->started_at->getTimestamp(),
+                'to' => ($downtime->ended_at ?? now())->getTimestamp(),
+            ])
+            ->values()
+            ->all();
     }
 
     /**

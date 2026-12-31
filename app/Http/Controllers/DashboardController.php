@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Enums\DomainStatus;
 use App\Enums\MonitorStatus;
+use App\Enums\SslStatus;
 use App\Models\Monitor;
 use App\Models\MonitorCheck;
 use App\Models\MonitorDowntime;
@@ -26,26 +27,10 @@ class DashboardController extends Controller
      */
     public function index(): Response
     {
-        $monitors = Monitor::where('user_id', auth()->id())
-            ->withLatestCheck()
-            ->with([...Monitor::history(self::HISTORY_DAYS), 'currentDowntime'])
-            ->latest()
-            ->get();
-
-        $byStatus = $monitors->countBy(fn (Monitor $monitor) => $monitor->status()->value);
-        $uptime = $monitors->map(fn (Monitor $monitor) => $monitor->uptime(self::HISTORY_DAYS))->average();
-
         return Inertia::render('Dashboard', [
-            'stats' => [
-                'total_monitors' => $monitors->count(),
-                'up_monitors' => $byStatus->get(MonitorStatus::Up->value, 0),
-                'down_monitors' => $byStatus->get(MonitorStatus::Down->value, 0),
-                'paused_monitors' => $byStatus->get(MonitorStatus::Paused->value, 0),
-                'pending_monitors' => $byStatus->get(MonitorStatus::Pending->value, 0),
-                'uptime' => $uptime === null ? null : round($uptime, 2),
-            ],
+            'stats' => fn () => $this->stats($this->monitors()),
             // The latest downtime is the headline, so it comes first.
-            'monitors' => $monitors
+            'monitors' => fn () => $this->monitors()
                 ->sortByDesc(fn (Monitor $monitor) => $monitor->currentDowntime?->started_at)
                 ->take(self::LISTED_MONITORS)
                 ->map(fn (Monitor $monitor) => [
@@ -55,18 +40,57 @@ class DashboardController extends Controller
                     'down_since' => $monitor->currentDowntime?->started_at->toISOString(),
                     'uptime' => $monitor->uptime(self::HISTORY_DAYS),
                     'daily_status' => $monitor->dailyStatus(self::HISTORY_DAYS),
-                ])->values(),
-            'renewals' => $this->renewals($monitors->where('is_active', true)),
-            'recentDowntimes' => $this->recentDowntimes($monitors),
-            'responseTimes' => Inertia::defer(fn () => MonitorCheck::responseTimes($monitors->modelKeys())),
+                ])
+                ->values()
+                ->all(),
+            'renewals' => fn () => $this->renewals($this->monitors()->where('is_active', true)),
+            'recentDowntimes' => fn () => $this->recentDowntimes($this->monitors()),
+            'responseTimes' => Inertia::defer(fn () => MonitorCheck::responseTimes(
+                Monitor::where('user_id', auth()->id())->pluck('id')->all(),
+            )),
         ]);
     }
 
     /**
-     * Get the domains and certificates that expire next.
+     * Get the monitors of the user. Read once, and only when a prop that needs them is asked for.
+     *
+     * @return Collection<int, Monitor>
+     */
+    private function monitors(): Collection
+    {
+        return once(fn () => Monitor::where('user_id', auth()->id())
+            ->withLatestCheck()
+            ->with([...Monitor::history(self::HISTORY_DAYS), 'currentDowntime'])
+            ->latest()
+            ->get());
+    }
+
+    /**
+     * Count the monitors by status, and get their average uptime.
      *
      * @param  Collection<int, Monitor>  $monitors
-     * @return array<int, array{monitor_id: int, type: string, name: string, days: int}>
+     * @return array<string, int|float|null>
+     */
+    private function stats(Collection $monitors): array
+    {
+        $byStatus = $monitors->countBy(fn (Monitor $monitor) => $monitor->status()->value);
+        $uptime = $monitors->map(fn (Monitor $monitor) => $monitor->uptime(self::HISTORY_DAYS))->average();
+
+        return [
+            'total_monitors' => $monitors->count(),
+            'up_monitors' => $byStatus->get(MonitorStatus::Up->value, 0),
+            'down_monitors' => $byStatus->get(MonitorStatus::Down->value, 0),
+            'paused_monitors' => $byStatus->get(MonitorStatus::Paused->value, 0),
+            'pending_monitors' => $byStatus->get(MonitorStatus::Pending->value, 0),
+            'uptime' => $uptime === null ? null : round($uptime, 2),
+        ];
+    }
+
+    /**
+     * Get the domains and certificates that expire next. The days are null, and first, for a certificate that is not valid.
+     *
+     * @param  Collection<int, Monitor>  $monitors
+     * @return array<int, array{monitor_id: int, type: string, name: string, days: int|null}>
      */
     private function renewals(Collection $monitors): array
     {
@@ -91,7 +115,7 @@ class DashboardController extends Controller
                 'monitor_id' => $monitor->id,
                 'type' => 'Certificate',
                 'name' => (string) parse_url($monitor->url, PHP_URL_HOST),
-                'days' => (int) $monitor->ssl_days_until_expiration,
+                'days' => $monitor->ssl_status === SslStatus::Invalid ? null : (int) $monitor->ssl_days_until_expiration,
             ]);
 
         return $domains->concat($certificates)->sortBy('days')->take(self::LISTED_RENEWALS)->values()->all();
@@ -110,12 +134,9 @@ class DashboardController extends Controller
             ->flatMap(fn (Monitor $monitor) => $monitor->downtimes
                 ->filter(fn (MonitorDowntime $downtime) => ($downtime->ended_at ?? $downtime->started_at) >= now()->subDay())
                 ->map(fn (MonitorDowntime $downtime) => [
-                    'id' => $downtime->id,
+                    ...$downtime->only(['id', 'started_at', 'ended_at', 'duration_seconds']),
                     'monitor_id' => $monitor->id,
                     'monitor_name' => $monitor->name,
-                    'started_at' => $downtime->started_at->toISOString(),
-                    'ended_at' => $downtime->ended_at?->toISOString(),
-                    'duration_seconds' => $downtime->duration_seconds,
                 ])->all())
             ->sortByDesc('started_at')
             ->take(self::LISTED_DOWNTIMES)

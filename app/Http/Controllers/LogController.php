@@ -21,27 +21,26 @@ class LogController extends Controller
     {
         $filters = $request->filters();
 
-        $logs = Log::query()
-            ->filter($filters)
-            ->with('user:id,name,email')
-            ->latest()
-            ->latest('id')
-            ->paginate($request->integer('per_page', 50))
-            ->withQueryString()
-            ->through(fn (Log $log) => [
-                'id' => $log->id,
-                'level' => $log->level,
-                'category' => $log->category,
-                'message' => $log->message,
-                'context' => $log->context,
-                'user' => $log->user?->only(['id', 'name', 'email']),
-                'ip_address' => $log->ip_address,
-                'user_agent' => $log->user_agent,
-                'created_at' => $log->created_at->toIso8601String(),
-            ]);
-
         return Inertia::render('Logs/Index', [
-            'logs' => $logs,
+            'logs' => fn () => Log::query()
+                ->filter($filters)
+                ->with('user:id,name,email')
+                ->latest()
+                ->latest('id')
+                ->paginate($request->integer('per_page', 50))
+                ->withQueryString()
+                ->through(fn (Log $log) => [
+                    'id' => $log->id,
+                    'level' => $log->level,
+                    'category' => $log->category,
+                    'message' => $log->message,
+                    'context' => $log->context,
+                    'user' => $log->user?->only(['id', 'name', 'email']),
+                    'ip_address' => $log->ip_address,
+                    'user_agent' => $log->user_agent,
+                    'created_at' => $log->created_at->toIso8601String(),
+                ])
+                ->toArray(),
             'categories' => fn () => Log::distinct()->orderBy('category')->pluck('category'),
             'monitors' => fn () => Monitor::orderBy('name')->get(['id', 'name']),
             'users' => fn () => User::whereIn('id', Log::distinct()->whereNotNull('user_id')->select('user_id'))

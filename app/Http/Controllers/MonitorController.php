@@ -7,7 +7,6 @@ use App\Http\Requests\MonitorStoreRequest;
 use App\Http\Requests\MonitorUpdateRequest;
 use App\Models\Monitor;
 use App\Models\MonitorCheck;
-use App\Models\MonitorDowntime;
 use App\Services\DowntimeTimelineService;
 use App\Services\MonitorService;
 use App\Support\FlashToast;
@@ -22,29 +21,31 @@ class MonitorController extends Controller
 
     private const int DETAIL_HISTORY_DAYS = 90;
 
+    private const int LISTED_CHECKS = 10;
+
+    private const int LISTED_DOWNTIMES = 50;
+
     /**
      * Display a listing of the resource.
      */
     public function index(): Response
     {
-        $monitors = Monitor::where('user_id', auth()->id())
-            ->withLatestCheck()
-            ->with([...Monitor::history(self::HISTORY_DAYS), 'currentDowntime'])
-            ->latest()
-            ->get()
-            ->map(fn (Monitor $monitor) => [
-                ...$this->summary($monitor),
-                'last_checked_at' => $monitor->latestCheck?->checked_at->toISOString(),
-                'response_time' => $monitor->latestCheck?->response_time,
-                'error_message' => $monitor->latestCheck?->error_message,
-                'last_downtime_at' => $monitor->downtimes->max('ended_at')?->toISOString(),
-                'down_since' => $monitor->currentDowntime?->started_at->toISOString(),
-                'uptime' => $monitor->uptime(self::HISTORY_DAYS),
-                'daily_status' => $monitor->dailyStatus(self::HISTORY_DAYS),
-            ]);
-
         return Inertia::render('Monitors/Index', [
-            'monitors' => $monitors,
+            'monitors' => fn () => Monitor::where('user_id', auth()->id())
+                ->withLatestCheck()
+                ->with([...Monitor::history(self::HISTORY_DAYS), 'currentDowntime'])
+                ->latest()
+                ->get()
+                ->map(fn (Monitor $monitor) => [
+                    ...$this->summary($monitor),
+                    'last_checked_at' => $monitor->latestCheck?->checked_at->toISOString(),
+                    'response_time' => $monitor->latestCheck?->response_time,
+                    'error_message' => $monitor->latestCheck?->error_message,
+                    'last_downtime_at' => $monitor->downtimes->max('ended_at')?->toISOString(),
+                    'down_since' => $monitor->currentDowntime?->started_at->toISOString(),
+                    'uptime' => $monitor->uptime(self::HISTORY_DAYS),
+                    'daily_status' => $monitor->dailyStatus(self::HISTORY_DAYS),
+                ]),
         ]);
     }
 
@@ -82,42 +83,16 @@ class MonitorController extends Controller
     {
         $this->authorizeOrLog('view', $monitor, 'Unauthorized monitor access attempt');
 
-        $monitor->load(Monitor::history(self::DETAIL_HISTORY_DAYS));
-        $lastDowntime = $monitor->downtimes()->latest('started_at')->first();
-
         return Inertia::render('Monitors/Show', [
-            'monitor' => [
-                ...$this->summary($monitor),
-                'enable_content_validation' => $monitor->enable_content_validation,
-                'expected_title' => $monitor->expected_title,
-                'expected_content' => $monitor->expected_content,
-                'uptime' => $monitor->uptime(self::HISTORY_DAYS),
-                'last_response_time' => $monitor->checks()->where('status', 'up')->latest('checked_at')->value('response_time'),
-                'recent_downtimes_count' => $monitor->downtimes->where('started_at', '>=', now()->subDays(self::HISTORY_DAYS))->count(),
-                'daily_status' => $monitor->dailyStatus(self::DETAIL_HISTORY_DAYS),
-                'checks' => $monitor->checks()->latest('checked_at')->latest('id')->limit(100)->get()
-                    ->map(fn (MonitorCheck $check) => [
-                        'id' => $check->id,
-                        'status' => $check->status,
-                        'response_time' => $check->response_time,
-                        'status_code' => $check->status_code,
-                        'error_message' => $check->error_message,
-                        'content_valid' => $check->content_valid,
-                        'checked_at' => $check->checked_at->toISOString(),
-                    ]),
-                'downtimes' => $monitor->downtimes()->latest('started_at')->limit(50)->get()
-                    ->map(fn (MonitorDowntime $downtime) => [
-                        'id' => $downtime->id,
-                        'started_at' => $downtime->started_at->toISOString(),
-                        'ended_at' => $downtime->ended_at?->toISOString(),
-                        'duration_seconds' => $downtime->duration_seconds,
-                    ]),
-            ],
-            'lastDowntime' => $lastDowntime === null ? null : [
-                'started_at' => $lastDowntime->started_at->toISOString(),
-                'ended_at' => $lastDowntime->ended_at?->toISOString(),
-                'steps' => $timeline->steps($lastDowntime),
-            ],
+            'monitor' => fn () => $this->details($monitor),
+            'lastDowntime' => function () use ($monitor, $timeline) {
+                $downtime = $monitor->downtimes()->latest('started_at')->first();
+
+                return $downtime === null ? null : [
+                    ...$downtime->only(['started_at', 'ended_at']),
+                    'steps' => $timeline->steps($downtime),
+                ];
+            },
             'responseTimes' => Inertia::defer(fn () => MonitorCheck::responseTimes([$monitor->id])),
         ]);
     }
@@ -212,7 +187,7 @@ class MonitorController extends Controller
     }
 
     /**
-     * What both the list and the detail page show.
+     * What the list and the detail page both show.
      *
      * @return array<string, mixed>
      */
@@ -222,26 +197,58 @@ class MonitorController extends Controller
             ...$monitor->only([
                 'id',
                 'name',
-                'type',
                 'url',
-                'method',
                 'is_active',
                 'check_interval',
-                'domain_name',
                 'domain_status',
-                'domain_source',
                 'domain_days_until_expiration',
                 'domain_error_message',
                 'ssl_status',
-                'ssl_issuer',
                 'ssl_days_until_expiration',
                 'ssl_error_message',
             ]),
             'status' => $monitor->status(),
             'domain_expires_at' => $monitor->domain_expires_at?->toDateString(),
-            'domain_last_checked_at' => $monitor->domain_last_checked_at?->toISOString(),
             'ssl_expires_at' => $monitor->ssl_expires_at?->toISOString(),
-            'ssl_last_checked_at' => $monitor->ssl_last_checked_at?->toISOString(),
+        ];
+    }
+
+    /**
+     * What only the detail page shows.
+     *
+     * @return array<string, mixed>
+     */
+    private function details(Monitor $monitor): array
+    {
+        $monitor->load(Monitor::history(self::DETAIL_HISTORY_DAYS));
+
+        return [
+            ...$this->summary($monitor),
+            ...$monitor->only([
+                'type',
+                'method',
+                'enable_content_validation',
+                'expected_title',
+                'expected_content',
+                'domain_name',
+                'domain_source',
+                'domain_last_checked_at',
+                'ssl_issuer',
+                'ssl_last_checked_at',
+            ]),
+            'uptime' => $monitor->uptime(self::HISTORY_DAYS),
+            'last_response_time' => $monitor->checks()->where('status', 'up')->latest('checked_at')->value('response_time'),
+            'recent_downtimes_count' => $monitor->downtimes->where('started_at', '>=', today()->subDays(self::HISTORY_DAYS - 1))->count(),
+            'daily_status' => $monitor->dailyStatus(self::DETAIL_HISTORY_DAYS),
+            'checks' => $monitor->checks()
+                ->latest('checked_at')
+                ->latest('id')
+                ->limit(self::LISTED_CHECKS)
+                ->get(['id', 'status', 'response_time', 'status_code', 'error_message', 'checked_at']),
+            'downtimes' => $monitor->downtimes()
+                ->latest('started_at')
+                ->limit(self::LISTED_DOWNTIMES)
+                ->get(['id', 'started_at', 'ended_at', 'duration_seconds']),
         ];
     }
 

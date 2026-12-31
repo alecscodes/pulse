@@ -6,6 +6,7 @@ use App\Models\Log;
 use App\Models\MonitorDowntime;
 use Carbon\Carbon;
 use Carbon\CarbonInterval;
+use Illuminate\Support\Collection;
 
 /**
  * Tells what happened during a downtime, from its checks and the messages that were logged about it.
@@ -34,33 +35,37 @@ class DowntimeTimelineService
             ->oldest('checked_at')
             ->get();
 
+        $messages = Log::where('created_at', '>=', $downtime->started_at)
+            ->where('context->downtime_id', $downtime->id)
+            ->latest()
+            ->get(['message', 'created_at'])
+            ->toBase()
+            ->groupBy('message');
+
         return array_values(array_filter([
             $lastAnswer === null ? null : $this->step('up', 'Last good answer', "{$lastAnswer->response_time} ms", $lastAnswer->checked_at),
             $this->step('down', 'First failed check', $confirming->first()?->error_message, $downtime->started_at),
             $this->step('down', 'Confirmed down', $confirming->count() > 1 ? "{$confirming->count()} failed checks in a row" : null, $downtime->created_at),
-            $this->messageStep($downtime, TelegramNotificationService::DOWN_SENT, 'Alert sent on Telegram'),
-            $this->messageStep($downtime, TelegramNotificationService::REMINDER_SENT, 'Reminder sent on Telegram'),
+            $this->messageStep($messages, TelegramNotificationService::DOWN_SENT),
+            $this->messageStep($messages, TelegramNotificationService::REMINDER_SENT),
             $this->currentStep($downtime),
-            $this->messageStep($downtime, TelegramNotificationService::RECOVERY_SENT, 'Recovery sent on Telegram'),
+            $this->messageStep($messages, TelegramNotificationService::RECOVERY_SENT),
         ]));
     }
 
     /**
-     * Get the step for the messages of one kind, at the time of the last one.
+     * Get the step for the messages with one text, at the time of the last one.
      *
+     * @param  Collection<array-key, Collection<int, Log>>  $messages
      * @return array{type: 'message', title: string, detail: string|null, at: string}|null
      */
-    private function messageStep(MonitorDowntime $downtime, string $message, string $title): ?array
+    private function messageStep(Collection $messages, string $message): ?array
     {
-        $sentAt = Log::where('message', $message)
-            ->where('created_at', '>=', $downtime->started_at)
-            ->where('context->downtime_id', $downtime->id)
-            ->latest()
-            ->pluck('created_at');
+        $sent = $messages->get($message);
 
-        return $sentAt->isEmpty()
+        return $sent === null
             ? null
-            : $this->step('message', $title, $sentAt->count() > 1 ? "{$sentAt->count()} times" : null, $sentAt->first());
+            : $this->step('message', $message, $sent->count() > 1 ? "{$sent->count()} times" : null, $sent->first()->created_at);
     }
 
     /**

@@ -1,252 +1,161 @@
 <script setup lang="ts">
+import HeadingSmall from '@/components/HeadingSmall.vue';
 import InputError from '@/components/InputError.vue';
 import { Button } from '@/components/ui/button';
-import {
-    Card,
-    CardContent,
-    CardDescription,
-    CardHeader,
-    CardTitle,
-} from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { index as monitorsIndex, store, update } from '@/routes/monitors';
-import { Link, router, usePage } from '@inertiajs/vue3';
+import { index as monitorsIndex, show, store, update } from '@/routes/monitors';
+import { Link, useForm } from '@inertiajs/vue3';
 import { Plus, X } from 'lucide-vue-next';
-import { computed, reactive, ref } from 'vue';
-
-export interface MonitorFormInitialData {
-    name?: string;
-    type?: 'website' | 'ip';
-    url?: string;
-    method?: 'GET' | 'POST';
-    headers?: Array<{ key: string; value: string }>;
-    parameters?: Array<{ key: string; value: string }>;
-    check_interval?: number;
-    is_active?: boolean;
-    enable_content_validation?: boolean;
-    expected_title?: string | null;
-    expected_content?: string | null;
-    domain_manual_expires_at?: string | null;
-}
+import { computed, reactive } from 'vue';
 
 type KeyValuePair = {
     key: string;
     value: string;
 };
 
-const props = defineProps<{
-    mode: 'create' | 'edit';
-    initialData?: MonitorFormInitialData;
-    monitorId?: number;
-}>();
+export interface EditedMonitor {
+    id: number;
+    name: string;
+    type: 'website' | 'ip';
+    url: string;
+    method: 'GET' | 'POST';
+    headers: KeyValuePair[];
+    parameters: KeyValuePair[];
+    check_interval: number;
+    is_active: boolean;
+    enable_content_validation: boolean;
+    expected_title: string | null;
+    expected_content: string | null;
+    domain_manual_expires_at: string | null;
+}
 
-const page = usePage();
-const errors = computed(() => {
-    const raw = page.props.errors as
-        | Record<string, string | string[]>
-        | undefined;
-    if (!raw) return {} as Record<string, string>;
-    return Object.fromEntries(
-        Object.entries(raw).map(([k, v]) => [k, Array.isArray(v) ? v[0] : v]),
-    ) as Record<string, string>;
-});
+interface Props {
+    /** The monitor to change, or nothing to add one. */
+    monitor?: EditedMonitor;
+}
 
-const form = reactive({
-    name: props.initialData?.name ?? '',
-    type: (props.initialData?.type ?? 'website') as 'website' | 'ip',
-    url: props.initialData?.url ?? '',
-    method: (props.initialData?.method ?? 'GET') as 'GET' | 'POST',
-    check_interval: props.initialData?.check_interval ?? 60,
-    is_active: props.initialData?.is_active ?? true,
+const props = defineProps<Props>();
+
+const form = useForm({
+    name: props.monitor?.name ?? '',
+    type: props.monitor?.type ?? 'website',
+    url: props.monitor?.url ?? '',
+    method: props.monitor?.method ?? 'GET',
+    check_interval: props.monitor?.check_interval ?? 60,
+    is_active: props.monitor?.is_active ?? true,
     enable_content_validation:
-        props.initialData?.enable_content_validation ?? false,
-    expected_title: props.initialData?.expected_title ?? '',
-    expected_content: props.initialData?.expected_content ?? '',
-    domain_manual_expires_at: props.initialData?.domain_manual_expires_at ?? '',
+        props.monitor?.enable_content_validation ?? false,
+    expected_title: props.monitor?.expected_title ?? '',
+    expected_content: props.monitor?.expected_content ?? '',
+    domain_manual_expires_at: props.monitor?.domain_manual_expires_at ?? '',
 });
 
-const headers = ref<KeyValuePair[]>(
-    props.initialData?.headers?.length
-        ? [...props.initialData.headers, { key: '', value: '' }]
-        : [{ key: '', value: '' }],
-);
-const parameters = ref<KeyValuePair[]>(
-    props.initialData?.parameters?.length
-        ? [...props.initialData.parameters, { key: '', value: '' }]
-        : [{ key: '', value: '' }],
-);
-const processing = ref(false);
+const METHODS = ['GET', 'POST'] as const;
+
+type PairList = 'headers' | 'parameters';
+
+const PAIR_LISTS: { field: PairList; label: string }[] = [
+    { field: 'headers', label: 'Header' },
+    { field: 'parameters', label: 'Parameter' },
+];
+
+/** The last row is always empty, ready to be filled in. */
+const pairs = reactive<Record<PairList, KeyValuePair[]>>({
+    headers: [...(props.monitor?.headers ?? []), { key: '', value: '' }],
+    parameters: [...(props.monitor?.parameters ?? []), { key: '', value: '' }],
+});
 
 const isWebsite = computed(() => form.type === 'website');
-const submitUrl = computed(() =>
-    props.mode === 'create' ? store.url() : update.url(props.monitorId!),
-);
-const submitMethod = computed(() =>
-    props.mode === 'create' ? 'post' : 'patch',
-);
-const submitLabel = computed(() =>
-    props.mode === 'create' ? 'Create Monitor' : 'Update Monitor',
-);
-
-const TEXTAREA_CLASSES =
-    'flex min-h-[80px] w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50';
 
 const isFilled = ({ key, value }: KeyValuePair) =>
     key.trim() !== '' || value.trim() !== '';
 
-function filterFilled(pairs: KeyValuePair[]): KeyValuePair[] {
-    return pairs
+const filledPairs = (list: PairList): KeyValuePair[] =>
+    pairs[list]
         .filter(isFilled)
         .map(({ key, value }) => ({ key: key.trim(), value }));
-}
 
 /** Empty rows are not sent, so the server's row numbers skip them. */
-function pairError(
-    field: 'headers' | 'parameters',
-    pairs: KeyValuePair[],
-    index: number,
-): string | undefined {
-    if (!isFilled(pairs[index])) {
+const pairError = (list: PairList, index: number): string | undefined => {
+    if (!isFilled(pairs[list][index])) {
         return undefined;
     }
 
-    const row = pairs.slice(0, index).filter(isFilled).length;
+    const errors: Record<string, string | undefined> = form.errors;
+    const row = pairs[list].slice(0, index).filter(isFilled).length;
 
-    return (
-        errors.value[`${field}.${row}.key`] ??
-        errors.value[`${field}.${row}.value`]
-    );
-}
-
-function getPayload() {
-    const isIp = form.type === 'ip';
-    return {
-        name: form.name.trim(),
-        type: form.type,
-        url: form.url.trim(),
-        method: isIp ? 'GET' : form.method,
-        headers: isIp ? [] : filterFilled(headers.value),
-        parameters: isIp ? [] : filterFilled(parameters.value),
-        check_interval: Number(form.check_interval),
-        is_active: form.is_active,
-        enable_content_validation: isIp
-            ? false
-            : form.enable_content_validation,
-        expected_title: isIp
-            ? null
-            : form.enable_content_validation
-              ? form.expected_title || null
-              : null,
-        expected_content: isIp
-            ? null
-            : form.enable_content_validation
-              ? form.expected_content || null
-              : null,
-        domain_manual_expires_at: isIp
-            ? null
-            : form.domain_manual_expires_at || null,
-    };
-}
-
-function setType(value: 'website' | 'ip') {
-    form.type = value;
-    if (value === 'ip') {
-        form.enable_content_validation = false;
-        form.expected_title = '';
-        form.expected_content = '';
-    }
-}
-
-function addHeader() {
-    headers.value.push({ key: '', value: '' });
-}
-
-function removeHeader(index: number) {
-    if (headers.value.length > 1) headers.value.splice(index, 1);
-}
-
-function addParameter() {
-    parameters.value.push({ key: '', value: '' });
-}
-
-function removeParameter(index: number) {
-    if (parameters.value.length > 1) parameters.value.splice(index, 1);
-}
-
-const routerOptions = {
-    preserveScroll: true,
-    onFinish: () => {
-        processing.value = false;
-    },
+    return errors[`${list}.${row}.key`] ?? errors[`${list}.${row}.value`];
 };
 
-function onSubmit() {
-    processing.value = true;
-    const payload = getPayload();
-    if (submitMethod.value === 'post') {
-        router.post(submitUrl.value, payload, routerOptions);
-    } else {
-        router.patch(submitUrl.value, payload, routerOptions);
-    }
-}
+const save = (): void => {
+    form.transform((data) => {
+        const checksContent = isWebsite.value && data.enable_content_validation;
+
+        return {
+            ...data,
+            method: isWebsite.value ? data.method : 'GET',
+            headers: isWebsite.value ? filledPairs('headers') : [],
+            parameters: isWebsite.value ? filledPairs('parameters') : [],
+            enable_content_validation: checksContent,
+            expected_title: checksContent ? data.expected_title || null : null,
+            expected_content: checksContent
+                ? data.expected_content || null
+                : null,
+            domain_manual_expires_at: isWebsite.value
+                ? data.domain_manual_expires_at || null
+                : null,
+        };
+    }).submit(
+        props.monitor === undefined ? store() : update(props.monitor.id),
+        { preserveScroll: true },
+    );
+};
 </script>
 
 <template>
-    <form @submit.prevent="onSubmit" class="space-y-6">
-        <Card>
-            <CardHeader>
-                <CardTitle>Basic Information</CardTitle>
-                <CardDescription
-                    >Enter the basic details for your monitor</CardDescription
-                >
-            </CardHeader>
-            <CardContent class="space-y-4">
-                <div class="grid gap-2">
-                    <Label for="monitor-name">Name</Label>
-                    <Input
-                        id="monitor-name"
-                        v-model="form.name"
-                        type="text"
-                        required
-                        :placeholder="isWebsite ? 'My Website' : 'My Server'"
-                        :aria-invalid="!!errors.name"
-                    />
-                    <InputError :message="errors.name" class="mt-1" />
-                </div>
-
-                <div class="grid gap-2">
-                    <span class="text-sm leading-none font-medium">Type</span>
-                    <div class="flex gap-2">
+    <form class="space-y-14" @submit.prevent="save">
+        <fieldset class="grid gap-x-12 gap-y-6 lg:grid-cols-[1fr_2fr]">
+            <legend class="contents">
+                <HeadingSmall title="Where" />
+            </legend>
+            <div class="space-y-8">
+                <div class="grid gap-3">
+                    <span id="monitor-type" class="text-sm font-semibold">
+                        Type
+                    </span>
+                    <div
+                        role="group"
+                        aria-labelledby="monitor-type"
+                        class="flex gap-3"
+                    >
                         <Button
                             type="button"
-                            :variant="
-                                form.type === 'website' ? 'default' : 'outline'
-                            "
-                            @click="setType('website')"
+                            :variant="isWebsite ? 'default' : 'outline'"
+                            :aria-pressed="isWebsite"
+                            @click="form.type = 'website'"
                         >
                             Website
                         </Button>
                         <Button
                             type="button"
-                            :variant="
-                                form.type === 'ip' ? 'default' : 'outline'
-                            "
-                            @click="setType('ip')"
+                            :variant="isWebsite ? 'outline' : 'default'"
+                            :aria-pressed="!isWebsite"
+                            @click="form.type = 'ip'"
                         >
                             IP
                         </Button>
                     </div>
                 </div>
-
                 <div class="grid gap-2">
-                    <Label for="monitor-url">{{
-                        isWebsite ? 'URL' : 'IP Address'
-                    }}</Label>
+                    <Label for="monitor-url">
+                        {{ isWebsite ? 'URL' : 'IP Address' }}
+                    </Label>
                     <Input
                         id="monitor-url"
                         v-model="form.url"
+                        name="url"
                         type="text"
                         required
                         :placeholder="
@@ -254,272 +163,241 @@ function onSubmit() {
                                 ? 'https://example.com'
                                 : 'e.g. 192.168.1.1'
                         "
-                        :aria-invalid="!!errors.url"
+                        :aria-invalid="form.errors.url !== undefined"
                     />
-                    <InputError :message="errors.url" class="mt-1" />
+                    <InputError :message="form.errors.url" />
                 </div>
-
-                <div v-show="isWebsite" class="grid gap-2">
-                    <span class="text-sm leading-none font-medium"
-                        >HTTP Method</span
-                    >
-                    <div class="flex gap-2">
-                        <Button
-                            type="button"
-                            :variant="
-                                form.method === 'GET' ? 'default' : 'outline'
-                            "
-                            @click="form.method = 'GET'"
-                        >
-                            GET
-                        </Button>
-                        <Button
-                            type="button"
-                            :variant="
-                                form.method === 'POST' ? 'default' : 'outline'
-                            "
-                            @click="form.method = 'POST'"
-                        >
-                            POST
-                        </Button>
-                    </div>
-                </div>
-
                 <div class="grid gap-2">
-                    <Label for="monitor-check_interval"
-                        >Check Interval (seconds)</Label
-                    >
+                    <Label for="monitor-name">Name</Label>
+                    <Input
+                        id="monitor-name"
+                        v-model="form.name"
+                        name="name"
+                        type="text"
+                        required
+                        :placeholder="isWebsite ? 'My Website' : 'My Server'"
+                        :aria-invalid="form.errors.name !== undefined"
+                    />
+                    <InputError :message="form.errors.name" />
+                </div>
+            </div>
+        </fieldset>
+
+        <fieldset class="grid gap-x-12 gap-y-6 lg:grid-cols-[1fr_2fr]">
+            <legend class="contents">
+                <HeadingSmall title="How often" />
+            </legend>
+            <div class="space-y-8">
+                <div class="grid gap-2">
+                    <Label for="monitor-check_interval">
+                        Check Interval (seconds)
+                    </Label>
                     <Input
                         id="monitor-check_interval"
                         v-model.number="form.check_interval"
+                        name="check_interval"
                         type="number"
                         required
                         min="30"
                         max="3600"
-                        :aria-invalid="!!errors.check_interval"
+                        :aria-invalid="form.errors.check_interval !== undefined"
                     />
-                    <InputError :message="errors.check_interval" class="mt-1" />
+                    <InputError :message="form.errors.check_interval" />
                 </div>
-
-                <div class="flex items-center space-x-2">
-                    <Checkbox
-                        id="monitor-is_active"
-                        :model-value="form.is_active"
-                        @update:model-value="
-                            (v: boolean | 'indeterminate') =>
-                                (form.is_active = v === true)
-                        "
-                    />
-                    <Label
-                        for="monitor-is_active"
-                        class="cursor-pointer text-sm leading-none font-medium"
-                    >
+                <div>
+                    <Label for="monitor-is_active" class="text-base">
+                        <Checkbox
+                            id="monitor-is_active"
+                            v-model="form.is_active"
+                        />
                         Active
                     </Label>
+                    <InputError :message="form.errors.is_active" />
                 </div>
-                <InputError :message="errors.is_active" class="mt-1" />
-            </CardContent>
-        </Card>
+            </div>
+        </fieldset>
 
         <template v-if="isWebsite">
-            <Card>
-                <CardHeader>
-                    <CardTitle>Headers</CardTitle>
-                    <CardDescription
-                        >Add custom HTTP headers if needed</CardDescription
-                    >
-                </CardHeader>
-                <CardContent class="space-y-4">
-                    <div
-                        v-for="(header, index) in headers"
-                        :key="`header-${index}`"
-                    >
-                        <div class="flex gap-2">
-                            <Input
-                                v-model="header.key"
-                                placeholder="Header Name"
-                                class="flex-1"
-                            />
-                            <Input
-                                v-model="header.value"
-                                placeholder="Header Value"
-                                class="flex-1"
-                            />
+            <fieldset class="grid gap-x-12 gap-y-6 lg:grid-cols-[1fr_2fr]">
+                <legend class="contents">
+                    <HeadingSmall
+                        title="What to send"
+                        description="Headers and query or POST parameters, if the website needs them."
+                    />
+                </legend>
+                <div class="min-w-0 space-y-8">
+                    <div class="grid gap-3">
+                        <span id="monitor-method" class="text-sm font-semibold">
+                            HTTP Method
+                        </span>
+                        <div
+                            role="group"
+                            aria-labelledby="monitor-method"
+                            class="flex gap-3"
+                        >
                             <Button
-                                v-if="headers.length > 1"
+                                v-for="method in METHODS"
+                                :key="method"
                                 type="button"
-                                variant="destructive"
-                                size="icon"
-                                @click="removeHeader(index)"
+                                :variant="
+                                    form.method === method
+                                        ? 'default'
+                                        : 'outline'
+                                "
+                                :aria-pressed="form.method === method"
+                                @click="form.method = method"
                             >
-                                <X class="h-4 w-4" />
+                                {{ method }}
                             </Button>
                         </div>
-                        <InputError
-                            :message="pairError('headers', headers, index)"
-                            class="mt-1"
-                        />
                     </div>
-                    <Button type="button" variant="outline" @click="addHeader">
-                        <Plus class="mr-2 h-4 w-4" />
-                        Add Header
-                    </Button>
-                </CardContent>
-            </Card>
-
-            <Card>
-                <CardHeader>
-                    <CardTitle>Parameters</CardTitle>
-                    <CardDescription
-                        >Add query parameters or POST body
-                        parameters</CardDescription
-                    >
-                </CardHeader>
-                <CardContent class="space-y-4">
-                    <div
-                        v-for="(param, index) in parameters"
-                        :key="`param-${index}`"
-                    >
-                        <div class="flex gap-2">
-                            <Input
-                                v-model="param.key"
-                                placeholder="Parameter Name"
-                                class="flex-1"
-                            />
-                            <Input
-                                v-model="param.value"
-                                placeholder="Parameter Value"
-                                class="flex-1"
-                            />
-                            <Button
-                                v-if="parameters.length > 1"
-                                type="button"
-                                variant="destructive"
-                                size="icon"
-                                @click="removeParameter(index)"
-                            >
-                                <X class="h-4 w-4" />
-                            </Button>
+                    <div v-for="{ field, label } in PAIR_LISTS" :key="field">
+                        <div
+                            v-for="(pair, index) in pairs[field]"
+                            :key="index"
+                            class="mb-3"
+                        >
+                            <div class="flex items-center gap-4">
+                                <Input
+                                    v-model="pair.key"
+                                    :placeholder="`${label} Name`"
+                                    :aria-label="`${label} Name`"
+                                    class="flex-1"
+                                />
+                                <Input
+                                    v-model="pair.value"
+                                    :placeholder="`${label} Value`"
+                                    :aria-label="`${label} Value`"
+                                    class="flex-1"
+                                />
+                                <Button
+                                    v-if="pairs[field].length > 1"
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon"
+                                    :aria-label="`Remove ${label} ${index + 1}`"
+                                    @click="pairs[field].splice(index, 1)"
+                                >
+                                    <X />
+                                </Button>
+                            </div>
+                            <InputError :message="pairError(field, index)" />
                         </div>
-                        <InputError
-                            :message="
-                                pairError('parameters', parameters, index)
-                            "
-                            class="mt-1"
-                        />
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            @click="pairs[field].push({ key: '', value: '' })"
+                        >
+                            <Plus /> Add {{ label }}
+                        </Button>
                     </div>
-                    <Button
-                        type="button"
-                        variant="outline"
-                        @click="addParameter"
-                    >
-                        <Plus class="mr-2 h-4 w-4" />
-                        Add Parameter
-                    </Button>
-                </CardContent>
-            </Card>
+                </div>
+            </fieldset>
 
-            <Card>
-                <CardHeader>
-                    <CardTitle>Content Validation</CardTitle>
-                    <CardDescription
-                        >Validate response content for title and body
-                        text</CardDescription
+            <fieldset class="grid gap-x-12 gap-y-6 lg:grid-cols-[1fr_2fr]">
+                <legend class="contents">
+                    <HeadingSmall
+                        title="What it should say"
+                        description="A page can answer and still be wrong. Pulse can check its title and its text."
+                    />
+                </legend>
+                <div class="space-y-8">
+                    <Label
+                        for="monitor-enable_content_validation"
+                        class="text-base"
                     >
-                </CardHeader>
-                <CardContent class="space-y-4">
-                    <div class="flex items-center space-x-2">
                         <Checkbox
                             id="monitor-enable_content_validation"
-                            :model-value="form.enable_content_validation"
-                            @update:model-value="
-                                (v: boolean | 'indeterminate') =>
-                                    (form.enable_content_validation =
-                                        v === true)
-                            "
+                            v-model="form.enable_content_validation"
                         />
-                        <Label
-                            for="monitor-enable_content_validation"
-                            class="cursor-pointer text-sm leading-none font-medium"
-                        >
-                            Enable Content Validation
-                        </Label>
-                    </div>
-                    <div
-                        v-if="form.enable_content_validation"
-                        class="mt-4 space-y-4"
-                    >
+                        Enable Content Validation
+                    </Label>
+                    <template v-if="form.enable_content_validation">
                         <div class="grid gap-2">
-                            <Label for="monitor-expected_title"
-                                >Expected Page Title</Label
-                            >
+                            <Label for="monitor-expected_title">
+                                Expected Page Title
+                            </Label>
                             <Input
                                 id="monitor-expected_title"
                                 v-model="form.expected_title"
+                                name="expected_title"
                                 type="text"
                                 placeholder="Welcome to My Site"
-                                :aria-invalid="!!errors.expected_title"
+                                :aria-invalid="
+                                    form.errors.expected_title !== undefined
+                                "
                             />
-                            <InputError
-                                :message="errors.expected_title"
-                                class="mt-1"
-                            />
+                            <InputError :message="form.errors.expected_title" />
                         </div>
                         <div class="grid gap-2">
-                            <Label for="monitor-expected_content"
-                                >Expected Content</Label
-                            >
+                            <Label for="monitor-expected_content">
+                                Expected Content
+                            </Label>
                             <textarea
                                 id="monitor-expected_content"
                                 v-model="form.expected_content"
-                                :class="TEXTAREA_CLASSES"
-                                placeholder="Expected text content that should appear in the response"
-                                :aria-invalid="!!errors.expected_content"
+                                name="expected_content"
+                                rows="3"
+                                class="w-full border-b-2 border-input bg-transparent py-2 text-lg placeholder:text-muted-foreground aria-invalid:border-destructive"
+                                placeholder="Text that should appear in the response"
+                                :aria-invalid="
+                                    form.errors.expected_content !== undefined
+                                "
                             />
                             <InputError
-                                :message="errors.expected_content"
-                                class="mt-1"
+                                :message="form.errors.expected_content"
                             />
                         </div>
-                    </div>
-                </CardContent>
-            </Card>
-            <Card>
-                <CardHeader>
-                    <CardTitle>Domain Expiration</CardTitle>
-                    <CardDescription
-                        >Pulse reads this date from the registry. Some
-                        registries, such as .de and .eu, do not publish it:
-                        enter it here to be reminded anyway.</CardDescription
-                    >
-                </CardHeader>
-                <CardContent>
-                    <div class="grid gap-2">
-                        <Label for="monitor-domain_manual_expires_at"
-                            >Expiration date (optional)</Label
-                        >
-                        <Input
-                            id="monitor-domain_manual_expires_at"
-                            v-model="form.domain_manual_expires_at"
-                            type="date"
-                            :aria-invalid="!!errors.domain_manual_expires_at"
-                        />
-                        <InputError
-                            :message="errors.domain_manual_expires_at"
-                            class="mt-1"
-                        />
-                    </div>
-                </CardContent>
-            </Card>
+                    </template>
+                </div>
+            </fieldset>
+
+            <fieldset class="grid gap-x-12 gap-y-6 lg:grid-cols-[1fr_2fr]">
+                <legend class="contents">
+                    <HeadingSmall
+                        title="When the domain expires"
+                        description="Pulse reads this date from the registry. Some registries, such as .de and .eu, do not publish it: enter it here to be reminded anyway."
+                    />
+                </legend>
+                <div class="grid content-start gap-1">
+                    <Label for="monitor-domain_manual_expires_at">
+                        Expiration date (optional)
+                    </Label>
+                    <Input
+                        id="monitor-domain_manual_expires_at"
+                        v-model="form.domain_manual_expires_at"
+                        name="domain_manual_expires_at"
+                        type="date"
+                        :aria-invalid="
+                            form.errors.domain_manual_expires_at !== undefined
+                        "
+                    />
+                    <InputError
+                        :message="form.errors.domain_manual_expires_at"
+                    />
+                </div>
+            </fieldset>
         </template>
 
-        <div class="flex items-center gap-4">
-            <Button type="submit" :disabled="processing">
-                {{ processing ? 'Saving…' : submitLabel }}
+        <div class="flex flex-wrap gap-4 border-t-3 border-foreground pt-6">
+            <Button type="submit" size="lg" :disabled="form.processing">
+                <template v-if="form.processing">Saving…</template>
+                <template v-else>
+                    {{ monitor === undefined ? 'Create' : 'Update' }} Monitor
+                </template>
             </Button>
-            <Link :href="mode === 'create' ? monitorsIndex() : submitUrl">
-                <Button variant="outline" type="button">Cancel</Button>
-            </Link>
+            <Button as-child variant="outline" size="lg">
+                <Link
+                    :href="
+                        monitor === undefined
+                            ? monitorsIndex()
+                            : show(monitor.id)
+                    "
+                >
+                    Cancel
+                </Link>
+            </Button>
         </div>
     </form>
 </template>

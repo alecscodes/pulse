@@ -1,6 +1,7 @@
 <?php
 
 use App\Enums\DomainStatus;
+use App\Enums\SslStatus;
 use App\Models\Monitor;
 use App\Models\MonitorCheck;
 use App\Models\MonitorDailyStat;
@@ -82,6 +83,34 @@ test('domains and certificates that expire next are listed once, the nearest fir
         ['monitor_id' => $shop->id, 'type' => 'Certificate', 'name' => 'shop.example.com', 'days' => 6],
         ['monitor_id' => $shop->id, 'type' => 'Domain', 'name' => 'example.com', 'days' => 12],
     ]));
+});
+
+test('a certificate that is not valid comes first among the renewals', function () {
+    $this->travelTo('2026-09-30 12:00');
+    $user = User::factory()->create();
+    $expired = Monitor::factory()->create(['user_id' => $user->id, 'url' => 'https://old.example.com', 'ssl_status' => SslStatus::Expired, 'ssl_expires_at' => '2026-09-28 12:00']);
+    $wrongHost = Monitor::factory()->create(['user_id' => $user->id, 'url' => 'https://shop.example.com', 'ssl_status' => SslStatus::Invalid, 'ssl_expires_at' => '2027-09-28 12:00']);
+
+    $this->actingAs($user)->get(route('dashboard'))->assertInertia(fn (Assert $page) => $page->where('renewals', [
+        ['monitor_id' => $wrongHost->id, 'type' => 'Certificate', 'name' => 'shop.example.com', 'days' => null],
+        ['monitor_id' => $expired->id, 'type' => 'Certificate', 'name' => 'old.example.com', 'days' => -2],
+    ]));
+});
+
+test('only the next 4 renewals and the latest 5 downtimes are listed', function () {
+    $this->travelTo('2026-09-30 12:00');
+    $user = User::factory()->create();
+
+    foreach (range(1, 6) as $number) {
+        $monitor = Monitor::factory()->create(['user_id' => $user->id, 'domain_name' => "example{$number}.com", 'domain_expires_at' => now()->addDays($number)]);
+        MonitorDowntime::factory()->create(['monitor_id' => $monitor->id, 'started_at' => now()->subHours($number)]);
+    }
+
+    $this->actingAs($user)->get(route('dashboard'))->assertInertia(fn (Assert $page) => $page
+        ->where('renewals', fn ($renewals) => $renewals->pluck('days')->all() === [1, 2, 3, 4])
+        ->where('recentDowntimes', fn ($downtimes) => $downtimes->pluck('started_at')->all() === [
+            '2026-09-30T11:00:00.000000Z', '2026-09-30T10:00:00.000000Z', '2026-09-30T09:00:00.000000Z', '2026-09-30T08:00:00.000000Z', '2026-09-30T07:00:00.000000Z',
+        ]));
 });
 
 test('downtimes of the last 24 hours are listed, the latest first', function () {
