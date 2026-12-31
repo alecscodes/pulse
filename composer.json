@@ -9,7 +9,7 @@
         "uptime",
         "pulse"
     ],
-    "license": "MIT",
+    "license": "LicenseRef-MIT-Commons-Clause",
     "require": {
         "php": "^8.4",
         "inertiajs/inertia-laravel": "^3.0",
