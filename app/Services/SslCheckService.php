@@ -2,207 +2,163 @@
 
 namespace App\Services;
 
+use App\Enums\SslStatus;
 use App\Models\Monitor;
-use App\Models\MonitorCheck;
-use Carbon\Carbon;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
+use OpenSSLCertificate;
 
 class SslCheckService
 {
     private const int TIMEOUT = 10;
 
-    private const int EXPIRATION_WARNING_DAYS = 30;
-
     /**
-     * Check SSL certificate for a monitor.
-     *
-     * @return array{valid: bool, issuer: string|null, valid_from: Carbon|null, valid_to: Carbon|null, days_until_expiration: int|null, error_message: string|null}
+     * Read and verify the certificate served for an HTTPS URL.
      */
-    public function checkSslCertificate(Monitor $monitor): array
+    public function check(string $url): SslCheckResult
     {
-        if (! str_starts_with(strtolower($monitor->url), 'https://')) {
-            return $this->errorResult('URL is not HTTPS');
+        $host = parse_url($url, PHP_URL_HOST);
+
+        if (! is_string($host) || strtolower((string) parse_url($url, PHP_URL_SCHEME)) !== 'https') {
+            return new SslCheckResult(SslStatus::Unreachable, error: 'URL is not HTTPS');
         }
 
-        $parsed = parse_url($monitor->url);
-        $host = $parsed['host'] ?? '';
-        $port = $parsed['port'] ?? 443;
+        $port = parse_url($url, PHP_URL_PORT) ?: 443;
 
-        if (empty($host)) {
-            return $this->errorResult('Invalid URL format');
+        [$certificate, $error, $isRejected] = $this->fetchCertificate($host, $port, verify: true);
+
+        if ($certificate !== null) {
+            return $this->describe($certificate, null);
         }
 
-        try {
-            $socket = $this->connectToSsl($host, $port);
-
-            if (! $socket) {
-                Log::channel('database')->error('SSL connection failed', [
-                    'category' => 'ssl',
-                    'monitor_id' => $monitor->id,
-                    'monitor_name' => $monitor->name,
-                    'host' => $host,
-                    'port' => $port,
-                    'error' => 'Connection failed',
-                ]);
-
-                return $this->errorResult('Connection failed');
-            }
-
-            $cert = $this->getCertificate($socket);
-            fclose($socket);
-
-            if (! $cert) {
-                Log::channel('database')->error('SSL certificate retrieval failed', [
-                    'category' => 'ssl',
-                    'monitor_id' => $monitor->id,
-                    'monitor_name' => $monitor->name,
-                    'host' => $host,
-                    'port' => $port,
-                    'error' => 'Could not retrieve certificate',
-                ]);
-
-                return $this->errorResult('Could not retrieve certificate');
-            }
-
-            return $this->parseCertificate($cert, $host, $monitor);
-        } catch (\Exception $e) {
-            Log::channel('database')->error('SSL check failed', [
-                'category' => 'ssl',
-                'monitor_id' => $monitor->id,
-                'monitor_name' => $monitor->name,
-                'host' => $host,
-                'error' => $e->getMessage(),
-            ]);
-
-            return $this->errorResult($e->getMessage());
+        if (! $isRejected) {
+            return new SslCheckResult(SslStatus::Unreachable, error: $error);
         }
+
+        // Connect again without verification, only to learn what is wrong with the certificate.
+        [$certificate, $connectionError] = $this->fetchCertificate($host, $port, verify: false);
+
+        return $certificate !== null
+            ? $this->describe($certificate, $error)
+            : new SslCheckResult(SslStatus::Unreachable, error: $connectionError);
     }
 
     /**
-     * Update the latest monitor check with SSL information.
+     * Check the monitor's certificate and store what was learned. An unreachable server keeps the
+     * certificate details that are already known.
      */
-    public function updateMonitorCheckWithSsl(Monitor $monitor, array $sslResult): void
+    public function refresh(Monitor $monitor, ?SslCheckResult $result = null): SslCheckResult
     {
-        MonitorCheck::where('monitor_id', $monitor->id)
-            ->latest('checked_at')
-            ->first()?->update([
-                'ssl_valid' => $sslResult['valid'],
-                'ssl_issuer' => $sslResult['issuer'],
-                'ssl_valid_from' => $sslResult['valid_from'],
-                'ssl_valid_to' => $sslResult['valid_to'],
-                'ssl_days_until_expiration' => $sslResult['days_until_expiration'],
-                'ssl_error_message' => $sslResult['error_message'],
-            ]);
-    }
+        $result ??= $this->check($monitor->url);
 
-    /**
-     * Check if SSL certificate is expiring soon.
-     */
-    public function isExpiringSoon(?int $daysUntilExpiration): bool
-    {
-        return $daysUntilExpiration !== null && $daysUntilExpiration <= self::EXPIRATION_WARNING_DAYS;
-    }
-
-    /**
-     * Connect to SSL server.
-     */
-    private function connectToSsl(string $host, int $port): mixed
-    {
-        $context = stream_context_create([
-            'ssl' => [
-                'capture_peer_cert' => true,
-                'verify_peer' => false,
-                'verify_peer_name' => false,
-                'allow_self_signed' => true,
-            ],
+        $monitor->fill([
+            'ssl_status' => $result->status,
+            'ssl_error_message' => $result->error,
+            'ssl_last_checked_at' => now(),
         ]);
 
-        return @stream_socket_client(
-            "ssl://{$host}:{$port}",
-            $errno,
-            $errstr,
-            self::TIMEOUT,
-            STREAM_CLIENT_CONNECT,
-            $context
-        ) ?: null;
+        if ($result->status !== SslStatus::Unreachable) {
+            $monitor->fill([
+                'ssl_issuer' => $result->issuer,
+                'ssl_valid_from' => $result->validFrom,
+                'ssl_expires_at' => $result->expiresAt,
+            ]);
+
+            if ($monitor->isDirty('ssl_expires_at')) {
+                $monitor->ssl_notified_threshold = null;
+            }
+        }
+
+        $monitor->save();
+
+        if ($result->status !== SslStatus::Valid) {
+            Log::channel('database')->warning('SSL certificate problem', [
+                'category' => 'ssl',
+                'monitor_id' => $monitor->id,
+                'monitor_name' => $monitor->name,
+                'status' => $result->status->value,
+                'error' => $result->error,
+            ]);
+        }
+
+        return $result;
     }
 
     /**
-     * Get certificate from socket.
+     * @return array{OpenSSLCertificate|null, string|null, bool} the certificate, why there is none, and whether verification rejected it
      */
-    private function getCertificate(mixed $socket): mixed
+    private function fetchCertificate(string $host, int $port, bool $verify): array
     {
-        $params = stream_context_get_params($socket);
+        $warnings = [];
+        set_error_handler(function (int $level, string $message) use (&$warnings) {
+            $warnings[] = $message;
 
-        return $params['options']['ssl']['peer_certificate'] ?? null;
+            return true;
+        });
+
+        try {
+            $socket = stream_socket_client(
+                "ssl://{$host}:{$port}",
+                $errorCode,
+                $errorMessage,
+                self::TIMEOUT,
+                STREAM_CLIENT_CONNECT,
+                stream_context_create(['ssl' => $this->tlsOptions($host, $verify)]),
+            );
+        } finally {
+            restore_error_handler();
+        }
+
+        if ($socket === false) {
+            $warning = implode(' ', $warnings);
+
+            return match (true) {
+                str_contains($warning, 'did not match expected') => [null, 'Certificate was issued for another host', true],
+                str_contains($warning, 'certificate verify failed') => [null, 'Certificate is not trusted (self-signed or incomplete chain)', true],
+                default => [null, $errorMessage ?: 'Connection failed', false],
+            };
+        }
+
+        $certificate = stream_context_get_params($socket)['options']['ssl']['peer_certificate'] ?? null;
+        fclose($socket);
+
+        return $certificate instanceof OpenSSLCertificate
+            ? [$certificate, null, false]
+            : [null, 'Could not retrieve certificate', false];
     }
 
     /**
-     * Parse certificate information.
+     * @return array<string, mixed>
      */
-    private function parseCertificate(mixed $cert, string $host, Monitor $monitor): array
+    protected function tlsOptions(string $host, bool $verify): array
     {
-        $certInfo = openssl_x509_parse($cert);
-
-        if (! $certInfo) {
-            Log::channel('database')->error('SSL certificate parsing failed', [
-                'category' => 'ssl',
-                'monitor_id' => $monitor->id,
-                'monitor_name' => $monitor->name,
-                'host' => $host,
-                'error' => 'Could not parse certificate',
-            ]);
-
-            return $this->errorResult('Could not parse certificate');
-        }
-
-        $validFrom = Carbon::createFromTimestamp($certInfo['validFrom_time_t']);
-        $validTo = Carbon::createFromTimestamp($certInfo['validTo_time_t']);
-        $daysUntilExpiration = max(0, (int) now()->diffInDays($validTo, false));
-        $isValid = now()->isBefore($validTo);
-        $issuer = $certInfo['issuer']['CN'] ?? ($certInfo['issuer']['O'] ?? ($certInfo['issuer']['OU'] ?? 'Unknown'));
-
-        if ($daysUntilExpiration <= 30) {
-            Log::channel('database')->warning('SSL certificate expiring soon', [
-                'category' => 'ssl',
-                'monitor_id' => $monitor->id,
-                'monitor_name' => $monitor->name,
-                'host' => $host,
-                'days_until_expiration' => $daysUntilExpiration,
-            ]);
-        }
-
-        if (! $isValid) {
-            Log::channel('database')->error('SSL certificate expired', [
-                'category' => 'ssl',
-                'monitor_id' => $monitor->id,
-                'monitor_name' => $monitor->name,
-                'host' => $host,
-            ]);
-        }
-
         return [
-            'valid' => $isValid,
-            'issuer' => $issuer,
-            'valid_from' => $validFrom,
-            'valid_to' => $validTo,
-            'days_until_expiration' => $daysUntilExpiration,
-            'error_message' => $isValid ? null : 'Certificate has expired',
+            'capture_peer_cert' => true,
+            'peer_name' => trim($host, '[]'),
+            'verify_peer' => $verify,
+            'verify_peer_name' => $verify,
         ];
     }
 
-    /**
-     * Create error result array.
-     */
-    private function errorResult(string $message): array
+    private function describe(OpenSSLCertificate $certificate, ?string $verificationError): SslCheckResult
     {
-        return [
-            'valid' => false,
-            'issuer' => null,
-            'valid_from' => null,
-            'valid_to' => null,
-            'days_until_expiration' => null,
-            'error_message' => $message,
-        ];
+        $details = openssl_x509_parse($certificate);
+
+        if ($details === false) {
+            return new SslCheckResult(SslStatus::Invalid, error: 'Could not parse certificate');
+        }
+
+        $validFrom = Carbon::createFromTimestampUTC($details['validFrom_time_t']);
+        $expiresAt = Carbon::createFromTimestampUTC($details['validTo_time_t']);
+        $issuer = $details['issuer']['O'] ?? $details['issuer']['CN'] ?? null;
+
+        [$status, $error] = match (true) {
+            $expiresAt->isPast() => [SslStatus::Expired, 'Certificate has expired'],
+            $validFrom->isFuture() => [SslStatus::Invalid, 'Certificate is not valid yet'],
+            $verificationError !== null => [SslStatus::Invalid, $verificationError],
+            default => [SslStatus::Valid, null],
+        };
+
+        return new SslCheckResult($status, is_array($issuer) ? implode(', ', $issuer) : $issuer, $validFrom, $expiresAt, $error);
     }
 }
