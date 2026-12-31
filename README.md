@@ -43,6 +43,7 @@
   - [Code Quality](#code-quality)
   - [Frontend Development](#frontend-development)
 - [License](#-license)
+- [Disclaimer](#️-disclaimer)
 - [Support](#-support)
 
 ---
@@ -324,7 +325,9 @@ This project is open-sourced software licensed under the [MIT License](LICENSE).
 
 ## ⚠️ Disclaimer
 
-Pulse is provided **"as is"** without warranty of any kind. For critical services, always maintain backup monitoring systems to ensure continuous uptime tracking.
+Pulse is provided **"as is"**, without warranty of any kind. You use it at your own risk, and the authors are not liable for any loss or damage, to the maximum extent permitted by law. For critical services, always keep a second monitoring system.
+
+Read the full [disclaimer](DISCLAIMER.md).
 
 ---
 
