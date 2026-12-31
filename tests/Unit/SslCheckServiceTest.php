@@ -144,8 +144,9 @@ test('updateMonitorCheckWithSsl does nothing when no check exists', function () 
 });
 
 test('checkSslCertificate validates real valid SSL certificate', function () {
+    [$server, $url] = startTlsServer(certificateDays: 90);
     $monitor = Monitor::factory()->create([
-        'url' => 'https://github.com',
+        'url' => $url,
     ]);
 
     $service = new SslCheckService;
@@ -161,8 +162,9 @@ test('checkSslCertificate validates real valid SSL certificate', function () {
 });
 
 test('checkSslCertificate detects real expired SSL certificate', function () {
+    [$server, $url] = startTlsServer(certificateDays: 0);
     $monitor = Monitor::factory()->create([
-        'url' => 'https://expired.badssl.com',
+        'url' => $url,
     ]);
 
     $service = new SslCheckService;
