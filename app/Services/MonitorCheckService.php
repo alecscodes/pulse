@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Monitor;
 use App\Models\MonitorCheck;
 use App\Models\MonitorDailyStat;
+use GuzzleHttp\Psr7\Utils;
 use Illuminate\Http\Client\Pool;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
@@ -28,6 +29,11 @@ class MonitorCheckService
     private const int CONNECT_TIMEOUT = 10;
 
     private const int CONNECTIVITY_TIMEOUT = 5;
+
+    /**
+     * How much of an answer is searched. A whole download could use up all memory and stop the queue worker.
+     */
+    private const int MAX_BODY_BYTES = 5 * 1024 * 1024;
 
     /**
      * Unrelated operators, so a single outage or a blocked site is not mistaken for being offline.
@@ -84,8 +90,9 @@ class MonitorCheckService
             $result['status_code'] = $response->status();
 
             if ($response->successful()) {
-                $body = $response->body();
-                $result['content_valid'] = $monitor->enable_content_validation ? $this->validateContent($monitor, $body) : null;
+                $result['content_valid'] = $this->mayReadContent($monitor, $response->handlerStats()['primary_ip'] ?? null)
+                    ? $this->validateContent($monitor, Utils::copyToString($response->toPsrResponse()->getBody(), self::MAX_BODY_BYTES))
+                    : null;
                 $result['error_message'] ??= $result['content_valid'] === false ? 'Content validation failed' : null;
                 $result['status'] = $result['content_valid'] === false ? 'down' : 'up';
             } else {
@@ -213,6 +220,16 @@ class MonitorCheckService
     }
 
     /**
+     * Whether to look at the content the given address answered with. Only administrators may ask what is on the
+     * local network, because the result of each check would give away a little of it.
+     */
+    private function mayReadContent(Monitor $monitor, ?string $address): bool
+    {
+        return $monitor->enable_content_validation
+            && ($address === null || ! IpUtils::isPrivateIp($address) || $monitor->user->is_admin);
+    }
+
+    /**
      * Validate content against expected title and content.
      * Tries HTTP body first (fast). If that fails, runs browser script (Playwright) for SPAs that set title/content via JS.
      * When browser script cannot run (null), returns true to avoid false "down" notifications.
@@ -275,7 +292,7 @@ class MonitorCheckService
         }
 
         $data = $this->runBrowserValidationScript($monitor);
-        if ($data === null) {
+        if ($data === null || ! $this->mayReadContent($monitor, $data['address'] ?? null)) {
             return true;
         }
 
@@ -285,7 +302,7 @@ class MonitorCheckService
     /**
      * Run the SPA validation script and return parsed result or null on failure.
      *
-     * @return array{title: string, textContent: string}|null
+     * @return array{title: string, textContent: string, address: string|null}|null
      */
     private function runBrowserValidationScript(Monitor $monitor): ?array
     {

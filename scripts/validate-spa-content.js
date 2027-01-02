@@ -6,7 +6,7 @@
  * title and text content for validation.
  *
  * Usage: node scripts/validate-spa-content.js <config-json>
- * Output: JSON with { title: string, textContent: string, error?: string }
+ * Output: JSON with { title: string, textContent: string, address: string|null, error?: string }
  */
 
 import { chromium } from 'playwright';
@@ -31,6 +31,13 @@ const config = JSON.parse(process.argv[2] || '{}');
     browser = await chromium.launch(launchOptions);
     const page = await browser.newPage();
     await page.setViewportSize({ width: 1280, height: 720 });
+    // Where the page finally shown came from, after every redirect.
+    let lastNavigation = null;
+    page.on('response', (response) => {
+      if (response.request().isNavigationRequest() && response.frame() === page.mainFrame()) {
+        lastNavigation = response;
+      }
+    });
     await page.goto(config.url, {
       waitUntil: 'networkidle',
       timeout: 30000,
@@ -40,6 +47,7 @@ const config = JSON.parse(process.argv[2] || '{}');
     const result = {
       title: rawTitle.replace(/\s+/g, ' ').trim(),
       textContent: (await page.evaluate(() => document.body.textContent || '')) || '',
+      address: (await lastNavigation?.serverAddr())?.ipAddress.replace(/^\[|\]$/g, '') ?? null,
     };
 
     console.log(JSON.stringify(result));
