@@ -24,6 +24,8 @@ Route::get('dashboard', [DashboardController::class, 'index'])
     ->name('dashboard');
 
 Route::middleware(['auth', 'verified'])->group(function () {
+    // Longer numbers and other text are no monitor, and PostgreSQL answers them with an error.
+    Route::pattern('monitor', '[0-9]{1,18}');
     Route::resource('monitors', MonitorController::class);
     Route::patch('monitors/{monitor}/active', [MonitorController::class, 'updateActive'])->name('monitors.active.update');
 });

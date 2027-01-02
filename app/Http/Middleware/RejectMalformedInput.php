@@ -10,11 +10,19 @@ class RejectMalformedInput
 {
     /**
      * Turn away input that no form of Pulse sends: text that is not valid UTF-8, which pages could not show later,
-     * and a list in place of the email address, which the login code does not expect.
+     * text with null bytes, which passwords and PostgreSQL cannot hold, and a list in place of an email address or a
+     * password, which the login code does not expect.
      */
     public function handle(Request $request, Closure $next): Response
     {
-        abort_if(! mb_check_encoding($request->input(), 'UTF-8') || is_array($request->input('email')), 400);
+        $input = $request->input();
+
+        abort_if(
+            ! mb_check_encoding($input, 'UTF-8')
+                || str_contains(serialize($input), "\0")
+                || array_any(['email', 'password', 'current_password'], fn (string $field) => is_array($request->input($field))),
+            400,
+        );
 
         return $next($request);
     }

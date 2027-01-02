@@ -5,12 +5,16 @@ namespace App\Services;
 use App\Models\Monitor;
 use App\Models\MonitorCheck;
 use App\Models\MonitorDailyStat;
+use GuzzleHttp\Psr7\FnStream;
+use GuzzleHttp\Psr7\StreamWrapper;
 use GuzzleHttp\Psr7\Utils;
 use Illuminate\Http\Client\Pool;
 use Illuminate\Http\Client\Response;
+use Illuminate\Process\Exceptions\ProcessTimedOutException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Process;
+use Psr\Http\Message\RequestInterface;
 use Symfony\Component\HttpFoundation\IpUtils;
 use Throwable;
 
@@ -90,8 +94,11 @@ class MonitorCheckService
             $result['status_code'] = $response->status();
 
             if ($response->successful()) {
+                $body = $response->toPsrResponse()->getBody();
+                $body->rewind();
+
                 $result['content_valid'] = $this->mayReadContent($monitor, $response->handlerStats()['primary_ip'] ?? null)
-                    ? $this->validateContent($monitor, Utils::copyToString($response->toPsrResponse()->getBody(), self::MAX_BODY_BYTES))
+                    ? $this->validateContent($monitor, Utils::copyToString($body, self::MAX_BODY_BYTES))
                     : null;
                 $result['error_message'] ??= $result['content_valid'] === false ? 'Content validation failed' : null;
                 $result['status'] = $result['content_valid'] === false ? 'down' : 'up';
@@ -171,7 +178,13 @@ class MonitorCheckService
      */
     private function makeRequest(Monitor $monitor): Response
     {
-        $request = Http::connectTimeout(self::CONNECT_TIMEOUT)->timeout(self::TIMEOUT);
+        $request = Http::connectTimeout(self::CONNECT_TIMEOUT)
+            ->timeout(self::TIMEOUT)
+            // Runs for every redirect too, so each answer has its own storage.
+            ->withMiddleware(fn (callable $handler) => fn (RequestInterface $request, array $options) => $handler(
+                $request,
+                ['sink' => $this->limitedStorage()] + $options,
+            ));
 
         if (! empty($monitor->headers)) {
             $request = $request->withHeaders($monitor->headers);
@@ -183,6 +196,25 @@ class MonitorCheckService
         return $method === 'post'
             ? $request->post($monitor->url, $parameters)
             : $request->get($this->appendQuery($monitor->url, $parameters));
+    }
+
+    /**
+     * Where an answer is stored while it arrives. It drops what is never searched, because a small compressed
+     * answer can unpack to enough data to fill the disk.
+     *
+     * @return resource
+     */
+    private function limitedStorage()
+    {
+        $storage = Utils::streamFor();
+
+        return StreamWrapper::getResource(FnStream::decorate($storage, [
+            'write' => function (string $data) use ($storage): int {
+                $storage->write(substr($data, 0, max(0, self::MAX_BODY_BYTES - $storage->getSize())));
+
+                return strlen($data);
+            },
+        ]));
     }
 
     /**
@@ -310,15 +342,21 @@ class MonitorCheckService
             'url' => $monitor->url,
             'expectedTitle' => $monitor->expected_title,
             'expectedContent' => $monitor->expected_content,
+            'maxLength' => self::MAX_BODY_BYTES,
         ];
         $configJson = json_encode($config, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-        $result = Process::timeout(self::TIMEOUT + 15)
-            ->path(base_path())
-            ->run([
-                'node',
-                base_path('scripts/validate-spa-content.js'),
-                $configJson,
-            ]);
+
+        try {
+            $result = Process::timeout(self::TIMEOUT + 15)
+                ->path(base_path())
+                ->run([
+                    'node',
+                    base_path('scripts/validate-spa-content.js'),
+                    $configJson,
+                ]);
+        } catch (ProcessTimedOutException) {
+            return null;
+        }
 
         $output = trim($result->output());
         if ($output === '') {

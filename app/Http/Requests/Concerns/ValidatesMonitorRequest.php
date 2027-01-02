@@ -21,6 +21,7 @@ trait ValidatesMonitorRequest
             'url' => [
                 'required',
                 'string',
+                'max:255',
                 Rule::when(
                     $this->input('type') === 'ip',
                     'ip',

@@ -277,6 +277,20 @@ test('a header with an invalid name is reported on its field', function () {
         ->assertSessionHasErrors(['headers.0.key']);
 });
 
+test('an address longer than the database can hold is reported on its field', function () {
+    $this->actingAs(User::factory()->create())
+        ->post(route('monitors.store'), [
+            'name' => 'Long',
+            'type' => 'website',
+            'url' => 'https://example.com/'.str_repeat('a', 236),
+            'method' => 'GET',
+            'check_interval' => 60,
+        ])
+        ->assertSessionHasErrors(['url']);
+
+    expect(Monitor::count())->toBe(0);
+});
+
 test('pausing a monitor or changing its address ends the open downtime without an alert', function (array $change) {
     $this->freezeSecond();
 
