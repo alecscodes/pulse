@@ -18,13 +18,11 @@ class MonitorFactory extends Factory
      */
     public function definition(): array
     {
-        $type = fake()->randomElement(['website', 'ip']);
-
         return [
             'user_id' => User::factory(),
             'name' => fake()->words(2, true),
-            'type' => $type,
-            'url' => $type === 'ip' ? fake()->ipv4() : fake()->url(),
+            'type' => fake()->randomElement(['website', 'ip']),
+            'url' => fn (array $attributes) => $attributes['type'] === 'ip' ? fake()->ipv4() : fake()->url(),
             'method' => fake()->randomElement(['GET', 'POST']),
             'headers' => [],
             'parameters' => [],
