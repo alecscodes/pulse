@@ -373,7 +373,7 @@ test('local targets are recognised', function (string $type, string $url, bool $
     expect(app(MonitorCheckService::class)->isLocalTarget($monitor))->toBe($expected);
 })->with([
     ['ip', '192.168.1.1', true],
-    ['ip', '203.0.113.5', false],
+    ['ip', '8.8.8.8', false],
     ['website', 'http://localhost:8080', true],
     ['website', 'http://[::1]/', true],
     ['website', 'https://example.com', false],

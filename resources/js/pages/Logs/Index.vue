@@ -339,8 +339,7 @@ watchDebounced(
                 <pre
                     v-if="step.log.context !== null"
                     class="mt-3 overflow-x-auto bg-muted p-4 text-sm"
-                    >{{ JSON.stringify(step.log.context, null, 2) }}</pre
-                >
+                    >{{ JSON.stringify(step.log.context, null, 2) }}</pre>
             </details>
         </StepTimeline>
 
