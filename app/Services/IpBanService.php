@@ -6,6 +6,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Symfony\Component\HttpFoundation\IpUtils;
 
 class IpBanService
 {
@@ -63,7 +64,7 @@ class IpBanService
         $this->logService->warning('security', 'IP banned', [
             'ip' => $ip,
             'reason' => $reason,
-            'path' => $request->path(),
+            'path' => Str::limit($request->path(), 250, '…'),
         ]);
 
         return true;
@@ -88,7 +89,7 @@ class IpBanService
         $this->logService->warning('security', 'Failed login attempt', [
             'ip' => $ip,
             'attempts' => $count,
-            'email' => $request->input('email'),
+            'email' => Str::limit((string) $request->input('email'), 250, '…'),
         ]);
 
         if ($count < self::MAX_LOGIN_ATTEMPTS) {
@@ -117,6 +118,7 @@ class IpBanService
      */
     public function unban(string $ip): bool
     {
+        $ip = $this->network($ip);
         $deleted = DB::table('banned_ips')->where('ip', $ip)->delete() > 0;
 
         if ($deleted) {
@@ -172,6 +174,14 @@ class IpBanService
     }
 
     /**
+     * Get what identifies a visitor. An IPv6 connection comes with a whole /64 network of addresses, so they count as one.
+     */
+    public function network(string $ip): string
+    {
+        return IpUtils::anonymize($ip, v4Bytes: 0);
+    }
+
+    /**
      * The visitor's public IP address. The framework has already sorted out trusted proxies, and private
      * addresses are never banned: they belong to a proxy or to the local network.
      */
@@ -179,7 +189,7 @@ class IpBanService
     {
         $ip = $request->ip();
 
-        return filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false ? $ip : null;
+        return filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false ? $this->network($ip) : null;
     }
 
     /**

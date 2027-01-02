@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\CheckBannedIp;
+use App\Models\Log;
 use App\Models\User;
 use App\Services\IpBanService;
 use Illuminate\Http\Request;
@@ -367,4 +368,56 @@ test('storage paths with existing files do not trigger IP bans', function () {
             unlink($testFile);
         }
     }
+});
+
+test('a request that another website made the browser send does not ban the visitor', function (string $origin, bool $isBanned) {
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.60'])
+        ->withHeaders(['Sec-Fetch-Site' => $origin])
+        ->get('/.env')
+        ->assertStatus($isBanned ? 403 : 404);
+
+    expect(DB::table('banned_ips')->where('ip', '203.0.113.60')->exists())->toBe($isBanned);
+})->with([
+    'an image on another website' => ['cross-site', false],
+    'a page on another subdomain' => ['same-site', false],
+    'typed into the address bar' => ['none', true],
+    'asked for by Pulse itself' => ['same-origin', true],
+]);
+
+test('a logged in visitor is not banned for a storage file that does not exist', function () {
+    $this->actingAs(User::factory()->create())
+        ->withServerVariables(['REMOTE_ADDR' => '203.0.113.61'])
+        ->get('/storage/missing')
+        ->assertNotFound();
+
+    expect(DB::table('banned_ips')->count())->toBe(0);
+});
+
+test('a ban covers the whole network of an ipv6 visitor, and can be lifted with any of its addresses', function () {
+    $this->withServerVariables(['REMOTE_ADDR' => '2a00:1450:4001:82a::1'])->get('/.env')->assertForbidden();
+
+    expect(DB::table('banned_ips')->pluck('ip')->all())->toBe(['2a00:1450:4001:82a::']);
+
+    $this->withServerVariables(['REMOTE_ADDR' => '2a00:1450:4001:82a:ffff::2'])->get('/login')->assertForbidden();
+    $this->withServerVariables(['REMOTE_ADDR' => '2a00:1450:4001:82b::1'])->get('/login')->assertOk();
+
+    $this->artisan('ip:unban', ['ip' => '2a00:1450:4001:82a::1'])->assertSuccessful();
+
+    $this->withServerVariables(['REMOTE_ADDR' => '2a00:1450:4001:82a::1'])->get('/login')->assertOk();
+});
+
+test('the attempts of a banned visitor are logged once an hour, with a short path', function () {
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.62'])->get('/.env');
+    $attempts = fn () => Log::where('message', 'Banned IP access attempt')->get();
+
+    $this->get('/'.str_repeat('a', 5000))->assertForbidden();
+    $this->get('/login')->assertForbidden();
+
+    expect($attempts())->toHaveCount(1)
+        ->and(mb_strlen($attempts()->first()->context['path']))->toBe(251);
+
+    $this->travel(61)->minutes();
+    $this->get('/login')->assertForbidden();
+
+    expect($attempts())->toHaveCount(2);
 });
