@@ -6,6 +6,8 @@ use App\Enums\DomainStatus;
 use App\Enums\SslStatus;
 use App\Models\Monitor;
 use App\Models\Setting;
+use App\Models\User;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 
@@ -33,6 +35,11 @@ class ExpiryDigestService
     private const int EXPIRED = -1;
 
     private const int MAX_LINES = 25;
+
+    /**
+     * Telegram refuses messages over 4096 characters. This leaves room for the titles.
+     */
+    private const int MAX_LENGTH = 3800;
 
     /**
      * Create a new service instance.
@@ -76,13 +83,25 @@ class ExpiryDigestService
         $domains = $this->dueDomains();
         $certificates = $this->dueCertificates();
         $count = $domains->count() + $certificates->count();
+        $room = intdiv(self::MAX_LENGTH, $domains->isEmpty() || $certificates->isEmpty() ? 1 : 2);
 
-        if ($count > 0 && ! $this->telegram->sendNotification($this->compose($domains, $certificates))) {
+        $domainLines = $this->fitting($domains->map(fn (Collection $monitors, string $domain) => $this->domainLine($domain, $monitors->first())), $room);
+        $certificateLines = $this->fitting($certificates->map(fn (Collection $monitors, string $host) => $this->certificateLine($host, $monitors->first())), $room);
+
+        $message = collect(['☀️ <b>Pulse daily summary</b>'])
+            ->when($domains->isNotEmpty(), fn (Collection $sections) => $sections->push($this->section('🌐 <b>Domains</b>', $domainLines, $domains->count())))
+            ->when($certificates->isNotEmpty(), fn (Collection $sections) => $sections->push($this->section('🔒 <b>SSL certificates</b>', $certificateLines, $certificates->count())))
+            ->implode("\n\n");
+
+        if ($count > 0 && ! $this->telegram->sendNotification($message)) {
             return null;
         }
 
-        $domains->flatten(1)->each(fn (Monitor $monitor) => $monitor->update(['domain_notified_threshold' => $this->domainThreshold($monitor)]));
-        $certificates->flatten(1)->each(fn (Monitor $monitor) => $monitor->update(['ssl_notified_threshold' => $this->sslThreshold($monitor)]));
+        // What did not fit is mentioned the next morning.
+        $domains->intersectByKeys($domainLines)->flatten(1)
+            ->each(fn (Monitor $monitor) => $monitor->update(['domain_notified_threshold' => $this->domainThreshold($monitor)]));
+        $certificates->intersectByKeys($certificateLines)->flatten(1)
+            ->each(fn (Monitor $monitor) => $monitor->update(['ssl_notified_threshold' => $this->sslThreshold($monitor)]));
 
         Setting::set('digest_last_sent_on', now(Setting::timezone())->toDateString());
 
@@ -104,6 +123,7 @@ class ExpiryDigestService
             ->where(fn ($query) => $query
                 ->where('domain_expires_at', '<=', today()->addDays(max(self::THRESHOLDS) + 1))
                 ->orWhere('domain_status', DomainStatus::Expired))
+            ->orderByDesc($this->ownerIsAdmin())
             ->orderBy('domain_expires_at')
             ->get()
             ->toBase()
@@ -133,6 +153,7 @@ class ExpiryDigestService
             ->where(fn ($query) => $query
                 ->where('ssl_expires_at', '<=', now()->addDays(max(self::THRESHOLDS) + 1))
                 ->orWhere('ssl_status', SslStatus::Invalid))
+            ->orderByDesc($this->ownerIsAdmin())
             ->orderBy('ssl_expires_at')
             ->get()
             ->toBase()
@@ -140,6 +161,16 @@ class ExpiryDigestService
             ->each(fn (Monitor $monitor) => $this->certificates->refresh($monitor))
             ->filter($isDue)
             ->groupBy(fn (Monitor $monitor) => (string) parse_url($monitor->url, PHP_URL_HOST));
+    }
+
+    /**
+     * Whether the monitor belongs to an administrator. Theirs come first, so others cannot push them out of the message.
+     *
+     * @return Builder<User>
+     */
+    private function ownerIsAdmin(): Builder
+    {
+        return User::select('is_admin')->whereColumn('users.id', 'monitors.user_id');
     }
 
     /**
@@ -204,48 +235,50 @@ class ExpiryDigestService
     }
 
     /**
-     * Write the summary.
-     *
-     * @param  Collection<array-key, Collection<int, Monitor>>  $domains
-     * @param  Collection<array-key, Collection<int, Monitor>>  $certificates
+     * Describe a domain that needs attention.
      */
-    private function compose(Collection $domains, Collection $certificates): string
+    private function domainLine(string $domain, Monitor $monitor): string
     {
-        $sections = ['☀️ <b>Pulse daily summary</b>'];
+        return $monitor->domain_status === DomainStatus::Expired
+            ? $this->line($domain, 'has expired at the registry, renew it now', null)
+            : $this->line($domain, $this->remaining($monitor->domain_days_until_expiration), $monitor->domain_expires_at);
+    }
 
-        if ($domains->isNotEmpty()) {
-            $sections[] = $this->section('🌐 <b>Domains</b>', $domains->map(function (Collection $monitors, string $domain) {
-                $monitor = $monitors->first();
+    /**
+     * Describe a certificate that needs attention.
+     */
+    private function certificateLine(string $host, Monitor $monitor): string
+    {
+        return $monitor->ssl_status === SslStatus::Invalid
+            ? $this->line($host, 'is invalid: '.lcfirst((string) $monitor->ssl_error_message), null)
+            : $this->line($host, $this->remaining($monitor->ssl_days_until_expiration), $monitor->ssl_expires_at);
+    }
 
-                return $monitor->domain_status === DomainStatus::Expired
-                    ? $this->line($domain, 'has expired at the registry, renew it now', null)
-                    : $this->line($domain, $this->remaining($monitor->domain_days_until_expiration), $monitor->domain_expires_at);
-            }));
-        }
+    /**
+     * Keep the first lines, as many as there is room for.
+     *
+     * @param  Collection<array-key, string>  $lines
+     * @return Collection<array-key, string>
+     */
+    private function fitting(Collection $lines, int $room): Collection
+    {
+        return $lines->take(self::MAX_LINES)->takeWhile(function (string $line) use (&$room) {
+            $room -= mb_strlen($line) + 1;
 
-        if ($certificates->isNotEmpty()) {
-            $sections[] = $this->section('🔒 <b>SSL certificates</b>', $certificates->map(function (Collection $monitors, string $host) {
-                $monitor = $monitors->first();
-
-                return $monitor->ssl_status === SslStatus::Invalid
-                    ? $this->line($host, 'is invalid: '.lcfirst((string) $monitor->ssl_error_message), null)
-                    : $this->line($host, $this->remaining($monitor->ssl_days_until_expiration), $monitor->ssl_expires_at);
-            }));
-        }
-
-        return implode("\n\n", $sections);
+            return $room >= 0;
+        });
     }
 
     /**
      * Write one section of the summary.
      *
-     * @param  Collection<string, string>  $lines
+     * @param  Collection<array-key, string>  $lines
      */
-    private function section(string $title, Collection $lines): string
+    private function section(string $title, Collection $lines, int $total): string
     {
-        $hidden = $lines->count() - self::MAX_LINES;
+        $hidden = $total - $lines->count();
 
-        return $title."\n".$lines->take(self::MAX_LINES)->implode("\n").($hidden > 0 ? "\n…and {$hidden} more" : '');
+        return $title."\n".$lines->implode("\n").($hidden > 0 ? "\n…and {$hidden} more" : '');
     }
 
     /**
