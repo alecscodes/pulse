@@ -33,6 +33,7 @@ phpunit.xml
 .eslintrc.*
 .prettierrc.*
 *.md
+!DISCLAIMER.md
 
 docker-compose*.yaml
 Dockerfile

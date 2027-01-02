@@ -8,4 +8,6 @@ WORKDIR /app
 COPY . .
 RUN composer install --no-dev --optimize-autoloader --no-interaction \
     && npm ci && npm run build && npm prune --omit=dev
+RUN chown -R www-data:www-data storage bootstrap/cache /config /data
+USER www-data
 CMD ["frankenphp", "php-server", "-r", "public/"]
