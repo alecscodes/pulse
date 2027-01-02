@@ -5,6 +5,8 @@
  * This script loads a URL, waits for JavaScript to execute, then extracts
  * title and text content for validation.
  *
+ * A page decides itself how long its title and text are, so only config.maxLength characters of each are returned.
+ *
  * Usage: node scripts/validate-spa-content.js <config-json>
  * Output: JSON with { title: string, textContent: string, address: string|null, error?: string }
  */
@@ -43,10 +45,10 @@ const config = JSON.parse(process.argv[2] || '{}');
       timeout: 30000,
     });
 
-    const rawTitle = (await page.title()) || '';
+    const rawTitle = ((await page.title()) || '').slice(0, config.maxLength);
     const result = {
       title: rawTitle.replace(/\s+/g, ' ').trim(),
-      textContent: (await page.evaluate(() => document.body.textContent || '')) || '',
+      textContent: ((await page.evaluate(() => document.body.textContent || '')) || '').slice(0, config.maxLength),
       address: (await lastNavigation?.serverAddr())?.ipAddress.replace(/^\[|\]$/g, '') ?? null,
     };
 
@@ -55,7 +57,7 @@ const config = JSON.parse(process.argv[2] || '{}');
     console.log(JSON.stringify({
       title: '',
       textContent: '',
-      error: error.message || String(error),
+      error: (error.message || String(error)).slice(0, config.maxLength),
     }));
     process.exit(1);
   } finally {

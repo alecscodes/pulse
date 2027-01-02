@@ -5,9 +5,13 @@ use App\Models\MonitorCheck;
 use App\Models\User;
 use App\Services\MonitorCheckService;
 use Illuminate\Contracts\Process\InvokedProcess;
+use Illuminate\Process\Exceptions\ProcessTimedOutException;
 use Illuminate\Process\PendingProcess;
+use Illuminate\Process\ProcessResult;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Process;
+use Symfony\Component\Process\Exception\ProcessTimedOutException as SymfonyTimeoutException;
+use Symfony\Component\Process\Process as SymfonyProcess;
 
 /**
  * Stub SPA browser validation so content-validation tests stay deterministic.
@@ -455,4 +459,50 @@ test('only the first 5 MB of an answer are searched', function () {
 
     expect($check('<title>Big'))->toBeTrue()
         ->and($check('the end'))->toBeFalse();
+
+    Process::assertRan(fn (PendingProcess $process) => $process->command[0] === 'node'
+        && json_decode($process->command[2], true)['maxLength'] === 5 * 1024 * 1024);
+});
+
+test('only the first 5 MB of each answer are stored, redirects included', function () {
+    $stored = [];
+
+    Http::fake(function ($request, array $options) use (&$stored) {
+        fwrite($options['sink'], str_repeat('a', 6 * 1024 * 1024));
+        $stored[] = strlen(stream_get_contents($options['sink'], offset: 0));
+
+        return $request->url() === 'https://example.com'
+            ? Http::response('', 302, ['Location' => 'https://example.com/home'])
+            : Http::response('Home');
+    });
+
+    $monitor = Monitor::factory()->create(['type' => 'website', 'url' => 'https://example.com', 'method' => 'GET']);
+
+    expect(app(MonitorCheckService::class)->checkMonitor($monitor)['status'])->toBe('up')
+        ->and($stored)->toBe([5 * 1024 * 1024, 5 * 1024 * 1024]);
+});
+
+test('a page that never stops working in the browser is not reported as down', function () {
+    Http::fake(['*' => Http::response('<title>Loading</title>')]);
+    Process::fake(function (PendingProcess $process) {
+        if ($process->command[0] === 'node') {
+            $node = new SymfonyProcess(['node']);
+
+            throw new ProcessTimedOutException(new SymfonyTimeoutException($node, SymfonyTimeoutException::TYPE_GENERAL), new ProcessResult($node));
+        }
+
+        return Process::result();
+    });
+
+    $monitor = Monitor::factory()->create([
+        'type' => 'website',
+        'url' => 'https://example.com',
+        'method' => 'GET',
+        'enable_content_validation' => true,
+        'expected_title' => 'Ready',
+    ]);
+
+    expect(app(MonitorCheckService::class)->checkMonitor($monitor))
+        ->status->toBe('up')
+        ->error_message->toBeNull();
 });
