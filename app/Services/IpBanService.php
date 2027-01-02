@@ -5,6 +5,7 @@ namespace App\Services;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 class IpBanService
 {
@@ -14,89 +15,106 @@ class IpBanService
 
     private const int BAN_DAYS = 90;
 
+    private const string SUSPICIOUS_PATHS = '~
+        (?:^|/)\.(?!well-known(?:/|$))      # hidden files: .env, .git, .aws
+        | \.(?:php\d?|phtml|aspx?|jsp|cgi|env|sql|bak|old|swp|zip|rar|7z|tar|gz|tgz|pem|key|ini|ya?ml|log)$
+        | (?:^|/)(?:wp-|wordpress|xmlrpc|phpmyadmin|pma|adminer|cgi-bin|vendor/|node_modules/|etc/passwd|actuator|solr|jenkins|boaform|hnap1|telescope|_ignition|server-status)
+        | \.\./
+    ~x';
+
+    /**
+     * Create a new service instance.
+     */
     public function __construct(
         protected LogService $logService
     ) {}
 
+    /**
+     * Determine if the visitor is banned.
+     */
     public function isBanned(Request $request): bool
     {
-        $allIps = $this->getAllRealClientIps($request);
+        $ip = $this->visitorIp($request);
 
-        if (empty($allIps)) {
-            return false;
-        }
-
-        foreach ($allIps as $ip) {
-            $isBanned = Cache::remember("banned_ip_{$ip}", self::CACHE_TTL, fn () => DB::table('banned_ips')->where('ip', $ip)->exists());
-
-            if ($isBanned) {
-                return true;
-            }
-        }
-
-        return false;
+        return $ip !== null
+            && Cache::remember("banned_ip_{$ip}", self::CACHE_TTL, fn () => DB::table('banned_ips')->where('ip', $ip)->exists());
     }
 
-    public function ban(Request $request, ?string $reason = null): void
+    /**
+     * Ban the visitor. Returns whether they are banned now.
+     */
+    public function ban(Request $request, ?string $reason = null): bool
     {
-        $allIps = $this->getAllRealClientIps($request);
+        $ip = $this->visitorIp($request);
 
-        if (empty($allIps)) {
-            return;
+        if ($ip === null || $this->isBanned($request)) {
+            return $ip !== null;
         }
 
-        $now = now();
+        DB::table('banned_ips')->insertOrIgnore([
+            'ip' => $ip,
+            'reason' => $reason === null ? null : Str::limit($reason, 250, '…'),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
 
-        DB::table('banned_ips')->insertOrIgnore(
-            array_map(fn ($ip) => ['ip' => $ip, 'reason' => $reason, 'created_at' => $now, 'updated_at' => $now], $allIps)
-        );
-
-        foreach ($allIps as $ip) {
-            Cache::forget("banned_ip_{$ip}");
-        }
+        Cache::forget("banned_ip_{$ip}");
 
         $this->logService->warning('security', 'IP banned', [
-            'ips' => $allIps,
+            'ip' => $ip,
             'reason' => $reason,
             'path' => $request->path(),
         ]);
+
+        return true;
     }
 
+    /**
+     * Count a failed login, and ban the visitor after too many.
+     */
     public function recordFailedLogin(Request $request): bool
     {
-        $allIps = $this->getAllRealClientIps($request);
+        $ip = $this->visitorIp($request);
 
-        if (empty($allIps)) {
+        if ($ip === null) {
             return false;
         }
 
-        $primaryIp = $allIps[0];
-        $key = "failed_login_{$primaryIp}";
+        $key = $this->failedLoginsKey($ip);
 
         Cache::add($key, 0, self::CACHE_TTL);
         $count = Cache::increment($key);
 
         $this->logService->warning('security', 'Failed login attempt', [
-            'ip' => $primaryIp,
+            'ip' => $ip,
             'attempts' => $count,
             'email' => $request->input('email'),
         ]);
 
-        if ($count >= self::MAX_LOGIN_ATTEMPTS) {
-            $this->ban($request, 'Failed login attempts');
-            Cache::forget($key);
-
-            $this->logService->alert('security', 'IP banned due to failed login attempts', [
-                'ip' => $primaryIp,
-                'attempts' => $count,
-            ]);
-
-            return true;
+        if ($count < self::MAX_LOGIN_ATTEMPTS) {
+            return false;
         }
 
-        return false;
+        Cache::forget($key);
+
+        return $this->ban($request, 'Failed login attempts');
     }
 
+    /**
+     * Forget the failed attempts of someone who has now logged in.
+     */
+    public function clearFailedLogins(Request $request): void
+    {
+        $ip = $this->visitorIp($request);
+
+        if ($ip !== null) {
+            Cache::forget($this->failedLoginsKey($ip));
+        }
+    }
+
+    /**
+     * Lift the ban of an IP address.
+     */
     public function unban(string $ip): bool
     {
         $deleted = DB::table('banned_ips')->where('ip', $ip)->delete() > 0;
@@ -109,6 +127,9 @@ class IpBanService
         return $deleted;
     }
 
+    /**
+     * Lift every ban.
+     */
     public function unbanAll(): int
     {
         $ips = DB::table('banned_ips')->pluck('ip');
@@ -121,6 +142,9 @@ class IpBanService
         return $count;
     }
 
+    /**
+     * Remove the bans that have expired.
+     */
     public function unbanExpired(): int
     {
         $cutoff = now()->subDays(self::BAN_DAYS);
@@ -134,90 +158,35 @@ class IpBanService
         return $count;
     }
 
-    public function shouldBanPath(string $path): bool
+    /**
+     * Whether only a vulnerability scanner would ask for this path. A mistyped address or an old
+     * link is not a reason to ban anyone.
+     */
+    public function isSuspiciousPath(string $path): bool
     {
-        $excludedPaths = ['assets', 'build'];
-        $excludedExtensions = ['.js', '.css', '.map', '.ico', '.png', '.jpg', '.jpeg', '.gif', '.svg', '.woff', '.woff2', '.ttf', '.eot'];
+        $path = strtolower(rawurldecode($path));
 
-        foreach ($excludedPaths as $excludedPath) {
-            if (str_starts_with($path, $excludedPath)) {
-                return false;
-            }
-        }
-
-        foreach ($excludedExtensions as $extension) {
-            if (str_ends_with($path, $extension)) {
-                return false;
-            }
-        }
-
-        return true;
+        return Str::startsWith($path, 'storage/')
+            ? ! file_exists(storage_path('app/public/'.Str::after($path, 'storage/')))
+            : preg_match(self::SUSPICIOUS_PATHS, $path) === 1;
     }
 
-    private function getAllRealClientIps(Request $request): array
+    /**
+     * The visitor's public IP address. The framework has already sorted out trusted proxies, and private
+     * addresses are never banned: they belong to a proxy or to the local network.
+     */
+    private function visitorIp(Request $request): ?string
     {
-        $server = fn (string $key) => $_SERVER[$key] ?? $request->server($key);
+        $ip = $request->ip();
 
-        $cfRay = $server('HTTP_CF_RAY');
-        $cfVisitor = $server('HTTP_CF_VISITOR');
-        $isCloudflare = ! empty($cfRay) || ! empty($cfVisitor);
-
-        if ($isCloudflare) {
-            $ips = array_merge(
-                $this->extractValidIps($server('HTTP_CF_CONNECTING_IPV6')),
-                $this->extractValidIps($server('HTTP_CF_CONNECTING_IP')),
-            );
-
-            // Behind Cloudflare but no CF-Connecting-IP — cannot trust other headers
-            return array_values(array_unique($ips));
-        }
-
-        // Not behind Cloudflare: try headers in priority order
-        foreach (['HTTP_X_REAL_IP', 'HTTP_X_FORWARDED_FOR', 'REMOTE_ADDR'] as $header) {
-            $ips = $this->extractValidIps($server($header));
-            if (! empty($ips)) {
-                return $ips;
-            }
-        }
-
-        return [];
+        return filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false ? $ip : null;
     }
 
-    private function extractValidIps(?string $source): array
+    /**
+     * Get the cache key that counts the failed logins of an IP address.
+     */
+    private function failedLoginsKey(string $ip): string
     {
-        if (! $source) {
-            return [];
-        }
-
-        $validIps = [];
-
-        foreach (explode(',', $source) as $ip) {
-            $ip = trim($ip);
-
-            if (! $ip || ! filter_var($ip, FILTER_VALIDATE_IP)) {
-                continue;
-            }
-
-            if ($this->isPrivateIp($ip)) {
-                continue;
-            }
-
-            $validIps[] = $ip;
-        }
-
-        return array_values(array_unique($validIps));
-    }
-
-    private function isPrivateIp(string $ip): bool
-    {
-        if (! filter_var($ip, FILTER_VALIDATE_IP)) {
-            return false;
-        }
-
-        return ! filter_var(
-            $ip,
-            FILTER_VALIDATE_IP,
-            FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE
-        );
+        return "failed_login_{$ip}";
     }
 }

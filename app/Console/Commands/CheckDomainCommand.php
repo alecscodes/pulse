@@ -2,91 +2,60 @@
 
 namespace App\Console\Commands;
 
+use App\Enums\DomainStatus;
 use App\Models\Monitor;
 use App\Services\DomainExpirationService;
-use App\Services\TelegramNotificationService;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\Log;
+use Throwable;
 
 class CheckDomainCommand extends Command
 {
     protected $signature = 'domain:check';
 
-    protected $description = 'Check domain expiration for all active monitors';
+    protected $description = 'Refresh the domain expiration date of all active monitors';
 
-    public function handle(
-        DomainExpirationService $domainService,
-        TelegramNotificationService $notificationService
-    ): int {
-        $this->info('Checking domain expiration...');
+    /**
+     * Execute the console command.
+     */
+    public function handle(DomainExpirationService $domains): int
+    {
+        // Monitors of the same domain share one lookup.
+        $groups = Monitor::active()
+            ->where('type', 'website')
+            ->get()
+            ->groupBy(fn (Monitor $monitor) => $domains->registrableDomain($monitor->url) ?? '');
 
-        Log::channel('database')->info('Domain check command started', [
-            'category' => 'system',
-        ]);
+        if ($groups->isEmpty()) {
+            $this->info('No active website monitors found.');
 
-        $monitors = Monitor::where('is_active', true)->get();
-
-        if ($monitors->isEmpty()) {
-            $this->info('No active monitors found.');
-
-            return Command::SUCCESS;
+            return self::SUCCESS;
         }
 
-        $bar = $this->output->createProgressBar($monitors->count());
-        $bar->start();
+        $rows = [];
 
-        $stats = ['checked' => 0, 'expiring' => 0, 'expired' => 0, 'errors' => 0];
+        foreach ($groups as $domain => $monitors) {
+            $result = null;
 
-        foreach ($monitors as $monitor) {
-            $result = $domainService->getDomainExpiration($monitor);
-
-            $monitor->update([
-                'domain_expires_at' => $result['expires_at'],
-                'domain_error_message' => $result['error_message'],
-                'domain_last_checked_at' => now(),
-            ]);
-
-            $stats['checked']++;
-
-            if ($result['error_message']) {
-                $stats['errors']++;
-                Log::channel('database')->warning('Domain check error', [
-                    'category' => 'domain',
-                    'monitor_id' => $monitor->id,
-                    'monitor_name' => $monitor->name,
-                    'error' => $result['error_message'],
-                ]);
-            } elseif ($result['days_until_expiration'] !== null) {
-                if ($result['days_until_expiration'] <= 0) {
-                    $stats['expired']++;
-                    $notificationService->sendDomainExpiredNotification($monitor, $result);
-                } elseif ($domainService->isExpiringSoon($result['days_until_expiration'])) {
-                    $stats['expiring']++;
-                    $notificationService->sendDomainExpiringNotification($monitor, $result);
+            foreach ($monitors as $monitor) {
+                try {
+                    $result = $domains->refresh($monitor, $result);
+                } catch (Throwable $e) {
+                    report($e);
                 }
             }
 
-            $bar->advance();
+            if ($domain !== '') {
+                $rows[] = [
+                    $domain,
+                    $result->status->value ?? DomainStatus::Failed->value,
+                    $monitors->first()->domain_expires_at?->toDateString() ?? '-',
+                    $result->error ?? '',
+                ];
+            }
         }
 
-        $bar->finish();
-        $this->newLine(2);
+        $this->table(['Domain', 'Status', 'Expires', 'Error'], $rows);
 
-        $this->table(
-            ['Status', 'Count'],
-            [
-                ['Checked', $stats['checked']],
-                ['Expiring Soon (≤30 days)', $stats['expiring']],
-                ['Expired', $stats['expired']],
-                ['Errors', $stats['errors']],
-            ]
-        );
-
-        Log::channel('database')->info('Domain check command completed', [
-            'category' => 'system',
-            'stats' => $stats,
-        ]);
-
-        return Command::SUCCESS;
+        return self::SUCCESS;
     }
 }

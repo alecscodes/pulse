@@ -32,7 +32,7 @@ const inputEmail = ref(props.email);
         :reset-on-success="['password', 'password_confirmation']"
         v-slot="{ errors, processing }"
     >
-        <div class="grid gap-6">
+        <div class="grid gap-8">
             <div class="grid gap-2">
                 <Label for="email">Email</Label>
                 <Input
@@ -41,7 +41,6 @@ const inputEmail = ref(props.email);
                     name="email"
                     autocomplete="email"
                     v-model="inputEmail"
-                    class="mt-1 block w-full"
                     readonly
                 />
                 <InputError :message="errors.email" class="mt-2" />
@@ -54,7 +53,6 @@ const inputEmail = ref(props.email);
                     type="password"
                     name="password"
                     autocomplete="new-password"
-                    class="mt-1 block w-full"
                     autofocus
                     placeholder="Password"
                 />
@@ -68,7 +66,6 @@ const inputEmail = ref(props.email);
                     type="password"
                     name="password_confirmation"
                     autocomplete="new-password"
-                    class="mt-1 block w-full"
                     placeholder="Confirm password"
                 />
                 <InputError :message="errors.password_confirmation" />
@@ -77,6 +74,7 @@ const inputEmail = ref(props.email);
             <Button
                 type="submit"
                 class="mt-4 w-full"
+                size="lg"
                 :disabled="processing"
                 data-test="reset-password-button"
             >

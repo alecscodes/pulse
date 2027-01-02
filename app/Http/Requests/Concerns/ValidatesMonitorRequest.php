@@ -24,24 +24,44 @@ trait ValidatesMonitorRequest
                 Rule::when(
                     $this->input('type') === 'ip',
                     'ip',
-                    'url',
+                    'url:http,https',
                 ),
             ],
             'method' => ['required', 'in:GET,POST'],
             'headers' => ['nullable', 'array'],
-            'headers.*.key' => ['required_with:headers', 'string'],
-            'headers.*.value' => ['required_with:headers', 'string'],
+            'headers.*.key' => ['required', 'string', 'regex:/^[!#$%&\'*+.^_`|~0-9A-Za-z-]+$/'],
+            'headers.*.value' => ['nullable', 'string', 'not_regex:/[\r\n]/'],
             'parameters' => ['nullable', 'array'],
-            'parameters.*.key' => ['required_with:parameters', 'string'],
-            'parameters.*.value' => ['required_with:parameters', 'string'],
+            'parameters.*.key' => ['required', 'string'],
+            'parameters.*.value' => ['nullable', 'string'],
             'enable_content_validation' => ['boolean'],
             'expected_title' => ['nullable', 'string', 'max:255'],
             'expected_content' => ['nullable', 'string'],
             'is_active' => ['boolean'],
             'check_interval' => ['required', 'integer', 'min:30', 'max:3600'],
+            'domain_manual_expires_at' => ['nullable', 'date_format:Y-m-d'],
         ];
     }
 
+    /**
+     * Get custom attributes for validator errors.
+     *
+     * @return array<string, string>
+     */
+    public function attributes(): array
+    {
+        return [
+            'headers.*.key' => 'header name',
+            'headers.*.value' => 'header value',
+            'parameters.*.key' => 'parameter name',
+            'parameters.*.value' => 'parameter value',
+            'domain_manual_expires_at' => 'domain expiration date',
+        ];
+    }
+
+    /**
+     * Prepare the monitor fields for validation.
+     */
     protected function prepareMonitorForValidation(): void
     {
         $this->merge([
@@ -51,22 +71,26 @@ trait ValidatesMonitorRequest
     }
 
     /**
+     * Fill in what the form left out, so every way of saving stores the same fields.
+     *
      * @param  array<string, mixed>  $validated
      * @return array<string, mixed>
      */
     protected function normalizeMonitorValidated(array $validated): array
     {
-        if (isset($validated['headers'])) {
-            $validated['headers'] = $this->normalizeKeyValuePairs($validated['headers']);
-        }
-
-        if (isset($validated['parameters'])) {
-            $validated['parameters'] = $this->normalizeKeyValuePairs($validated['parameters']);
-        }
-
-        return $validated;
+        return [
+            ...$validated,
+            'headers' => $this->normalizeKeyValuePairs($validated['headers'] ?? null),
+            'parameters' => $this->normalizeKeyValuePairs($validated['parameters'] ?? null),
+            'expected_title' => $validated['expected_title'] ?? null,
+            'expected_content' => $validated['expected_content'] ?? null,
+            'domain_manual_expires_at' => $validated['domain_manual_expires_at'] ?? null,
+        ];
     }
 
+    /**
+     * Add the rules that need more than one field.
+     */
     protected function withMonitorValidator(Validator $validator): void
     {
         $validator->sometimes(
@@ -82,23 +106,15 @@ trait ValidatesMonitorRequest
     }
 
     /**
-     * @param  array<int, array{key?: string, value?: string}>|null  $pairs
+     * Turn the rows of the form into headers or parameters by name.
+     *
+     * @param  array<int, array{key: string, value?: string|null}>|null  $pairs
      * @return array<string, string>
      */
     protected function normalizeKeyValuePairs(?array $pairs): array
     {
-        if (empty($pairs)) {
-            return [];
-        }
-
-        $normalized = [];
-
-        foreach ($pairs as $pair) {
-            if (isset($pair['key'], $pair['value']) && $pair['key'] !== '') {
-                $normalized[$pair['key']] = $pair['value'];
-            }
-        }
-
-        return $normalized;
+        return collect($pairs)
+            ->mapWithKeys(fn (array $pair) => [$pair['key'] => $pair['value'] ?? ''])
+            ->all();
     }
 }

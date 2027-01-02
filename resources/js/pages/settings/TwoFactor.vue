@@ -5,7 +5,7 @@ import TwoFactorSetupModal from '@/components/TwoFactorSetupModal.vue';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useTwoFactorAuth } from '@/composables/useTwoFactorAuth';
-import { disable, enable, show } from '@/routes/two-factor';
+import { disable, enable } from '@/routes/two-factor';
 import { Form, Head } from '@inertiajs/vue3';
 import { ShieldBan, ShieldCheck } from 'lucide-vue-next';
 import { onUnmounted, ref } from 'vue';
@@ -18,17 +18,6 @@ interface Props {
 withDefaults(defineProps<Props>(), {
     requiresConfirmation: false,
     twoFactorEnabled: false,
-});
-
-defineOptions({
-    layout: {
-        breadcrumbs: [
-            {
-                title: 'Two-Factor Authentication',
-                href: show.url(),
-            },
-        ],
-    },
 });
 
 const { hasSetupData, clearTwoFactorAuthData } = useTwoFactorAuth();
@@ -52,7 +41,7 @@ onUnmounted(() => {
             v-if="!twoFactorEnabled"
             class="flex flex-col items-start justify-start space-y-4"
         >
-            <Badge variant="destructive">Disabled</Badge>
+            <Badge variant="secondary">Disabled</Badge>
 
             <p class="text-muted-foreground">
                 When you enable two-factor authentication, you will be prompted

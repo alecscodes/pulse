@@ -9,10 +9,25 @@ use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Laravel\Fortify\TwoFactorAuthenticatable;
 
+/**
+ * @property bool $is_admin
+ */
 class User extends Authenticatable
 {
     /** @use HasFactory<UserFactory> */
     use HasFactory, Notifiable, TwoFactorAuthenticatable;
+
+    /**
+     * There is always an administrator: when the last one goes, the oldest account takes over.
+     */
+    protected static function booted(): void
+    {
+        static::deleted(function (User $user) {
+            if ($user->is_admin && static::where('is_admin', true)->doesntExist()) {
+                static::oldest('id')->first()?->forceFill(['is_admin' => true])->save();
+            }
+        });
+    }
 
     /**
      * The attributes that are mass assignable.
@@ -47,6 +62,7 @@ class User extends Authenticatable
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
+            'is_admin' => 'boolean',
             'two_factor_confirmed_at' => 'datetime',
         ];
     }

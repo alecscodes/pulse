@@ -1,498 +1,443 @@
 <script setup lang="ts">
-import { ActionSheet, ActionSheetRoot } from '@/components/ui/action-sheet';
-import { Badge } from '@/components/ui/badge';
+import ConfirmDialog from '@/components/ConfirmDialog.vue';
+import HeadingSmall from '@/components/HeadingSmall.vue';
+import ResponseChart from '@/components/ResponseChart.vue';
+import StepTimeline from '@/components/StepTimeline.vue';
 import { Button } from '@/components/ui/button';
+import UptimeBar from '@/components/UptimeBar.vue';
+import { useRefresh } from '@/composables/useRefresh';
 import {
-    Card,
-    CardContent,
-    CardDescription,
-    CardHeader,
-    CardTitle,
-} from '@/components/ui/card';
+    describeCertificate,
+    describeDomain,
+    formatDuration,
+    formatTime,
+    formatUptime,
+    STATUSES,
+    type MonitorDay,
+    type MonitorSummary,
+    type ResponseTime,
+    type TimelineStep,
+} from '@/lib/monitors';
 import { destroy, edit, index as monitorsIndex, show } from '@/routes/monitors';
+import { update as updateActive } from '@/routes/monitors/active';
 import { Head, Link, router } from '@inertiajs/vue3';
-import {
-    AlertCircle,
-    CheckCircle2,
-    ChevronLeft,
-    ChevronRight,
-    Edit,
-    MoreVertical,
-    Trash2,
-} from 'lucide-vue-next';
 import { computed, ref } from 'vue';
 
 interface Check {
     id: number;
     status: 'up' | 'down';
-    response_time?: number;
-    status_code?: number;
-    error_message?: string;
-    content_valid?: boolean;
+    response_time: number | null;
+    status_code: number | null;
+    error_message: string | null;
     checked_at: string;
 }
 
 interface Downtime {
     id: number;
     started_at: string;
-    ended_at?: string;
-    duration_seconds?: number;
+    ended_at: string | null;
+    duration_seconds: number | null;
 }
 
-interface Monitor {
-    id: number;
-    name: string;
-    type: string;
-    url: string;
+interface Monitor extends MonitorSummary {
+    type: 'website' | 'ip';
     method: string;
-    headers: Record<string, string>;
-    parameters: Record<string, string>;
+    domain_name: string | null;
+    domain_source: string | null;
+    domain_last_checked_at: string | null;
+    ssl_issuer: string | null;
+    ssl_last_checked_at: string | null;
     enable_content_validation: boolean;
-    expected_title?: string;
-    expected_content?: string;
-    is_active: boolean;
-    check_interval: number;
-    domain_expires_at?: string;
-    domain_days_until_expiration?: number;
-    domain_error_message?: string;
-    domain_last_checked_at?: string;
-    checks?: Check[];
-    downtimes?: Downtime[];
+    expected_title: string | null;
+    expected_content: string | null;
+    uptime: number | null;
+    last_response_time: number | null;
+    recent_downtimes_count: number;
+    daily_status: MonitorDay[];
+    checks: Check[];
+    downtimes: Downtime[];
+}
+
+interface LastDowntime {
+    started_at: string;
+    ended_at: string | null;
+    steps: TimelineStep[];
 }
 
 interface Props {
     monitor: Monitor;
+    lastDowntime: LastDowntime | null;
+    responseTimes?: ResponseTime[];
 }
 
 const props = defineProps<Props>();
 
 defineOptions({
-    layout: (layoutProps: Props) => ({
+    layout: ({ monitor }: Props) => ({
         breadcrumbs: [
-            {
-                title: 'Monitors',
-                href: monitorsIndex(),
-            },
-            {
-                title: layoutProps.monitor.name,
-                href: show(layoutProps.monitor.id),
-            },
+            { title: 'Monitors', href: monitorsIndex() },
+            { title: monitor.name, href: show(monitor.id) },
         ],
     }),
 });
 
-const showActionSheet = ref(false);
-const downtimePage = ref(1);
-const downtimeItemsPerPage = 10;
+useRefresh(['monitor', 'lastDowntime', 'responseTimes']);
 
-const paginatedDowntimes = computed(() => {
-    if (!props.monitor.downtimes || props.monitor.downtimes.length === 0) {
-        return [];
+const DOWNTIMES_PER_PAGE = 10;
+
+const statusLine = computed(() =>
+    props.monitor.status === 'down' && props.lastDowntime !== null
+        ? `Down since ${formatTime(props.lastDowntime.started_at)}`
+        : STATUSES[props.monitor.status].label,
+);
+
+/** The longer the name, the smaller it is written. */
+const nameSize = computed(() => {
+    if (props.monitor.name.length > 40) {
+        return 'text-figure';
     }
-    const start = (downtimePage.value - 1) * downtimeItemsPerPage;
-    const end = start + downtimeItemsPerPage;
-    return props.monitor.downtimes.slice(start, end);
+
+    return props.monitor.name.length > 16 ? 'text-title' : 'text-name';
 });
 
-const downtimeTotalPages = computed(() => {
-    if (!props.monitor.downtimes || props.monitor.downtimes.length === 0) {
-        return 0;
-    }
-    return Math.ceil(props.monitor.downtimes.length / downtimeItemsPerPage);
-});
-
-function formatDuration(seconds?: number): string {
-    if (!seconds || seconds < 0) {
-        return 'N/A';
-    }
-    const hours = Math.floor(seconds / 3600);
-    const minutes = Math.floor((seconds % 3600) / 60);
-    const secs = Math.floor(seconds % 60);
-    const parts = [];
-    if (hours > 0) parts.push(`${hours}h`);
-    if (minutes > 0) parts.push(`${minutes}m`);
-    if (secs > 0 || parts.length === 0) parts.push(`${secs}s`);
-    return parts.join(' ');
-}
-
-function getDowntimeDuration(downtime: Downtime): number | undefined {
-    if (downtime.duration_seconds != null && downtime.duration_seconds >= 0) {
-        return downtime.duration_seconds;
-    }
-
-    if (!downtime.ended_at) {
-        return undefined;
-    }
-
-    return Math.floor(
-        (new Date(downtime.ended_at).getTime() -
-            new Date(downtime.started_at).getTime()) /
-            1000,
-    );
-}
-
-function getDomainStatus(days?: number | null) {
-    if (days === null || days === undefined) {
-        return {
-            variant: 'secondary' as const,
-            color: 'text-muted-foreground',
-        };
-    }
-    if (days <= 0) {
-        return { variant: 'destructive' as const, color: 'text-destructive' };
-    }
-    if (days <= 30) {
-        return { variant: 'default' as const, color: 'text-orange-500' };
-    }
-    return { variant: 'secondary' as const, color: 'text-muted-foreground' };
-}
-
-function deleteMonitor(): void {
-    if (confirm('Are you sure you want to delete this monitor?')) {
-        router.delete(destroy.url(props.monitor.id));
-    }
-}
-
-const actionSheetButtons = computed(() => [
+const figures = computed(() => [
+    { label: 'Uptime, 30 days', value: formatUptime(props.monitor.uptime) },
     {
-        text: 'Edit Monitor',
-        icon: Edit,
-        handler: () => {
-            showActionSheet.value = false;
-            router.visit(edit.url(props.monitor.id));
-        },
+        label: 'Last response',
+        value:
+            props.monitor.last_response_time === null
+                ? '–'
+                : `${props.monitor.last_response_time} ms`,
     },
     {
-        text: 'Delete Monitor',
-        icon: Trash2,
-        role: 'destructive' as const,
-        handler: () => {
-            showActionSheet.value = false;
-            deleteMonitor();
-        },
+        label: 'Downtimes, 30 days',
+        value: String(props.monitor.recent_downtimes_count),
     },
     {
-        text: 'Cancel',
-        role: 'cancel' as const,
-        handler: () => {
-            showActionSheet.value = false;
-        },
+        label: `Checked with ${props.monitor.type === 'ip' ? 'a ping' : props.monitor.method}`,
+        value: formatDuration(props.monitor.check_interval),
     },
 ]);
+
+const expiries = computed(() =>
+    [
+        {
+            name: 'Domain',
+            subject: props.monitor.domain_name,
+            info: describeDomain(props.monitor),
+            note:
+                props.monitor.domain_source === 'manual'
+                    ? 'Date entered by hand'
+                    : null,
+            checkedAt: props.monitor.domain_last_checked_at,
+        },
+        {
+            name: 'Certificate',
+            subject: props.monitor.ssl_issuer,
+            info: describeCertificate(props.monitor),
+            note: null,
+            checkedAt: props.monitor.ssl_last_checked_at,
+        },
+    ].filter((expiry) => expiry.info !== null),
+);
+
+const downtimePage = ref(1);
+const downtimePages = computed(() =>
+    Math.ceil(props.monitor.downtimes.length / DOWNTIMES_PER_PAGE),
+);
+const listedDowntimes = computed(() =>
+    props.monitor.downtimes.slice(
+        (downtimePage.value - 1) * DOWNTIMES_PER_PAGE,
+        downtimePage.value * DOWNTIMES_PER_PAGE,
+    ),
+);
+
+const isChangingActive = ref(false);
+
+const toggleActive = (): void => {
+    router.patch(
+        updateActive.url(props.monitor.id),
+        { is_active: !props.monitor.is_active },
+        {
+            preserveScroll: true,
+            onStart: () => (isChangingActive.value = true),
+            onFinish: () => (isChangingActive.value = false),
+        },
+    );
+};
+
+const isConfirmingDelete = ref(false);
+
+const deleteMonitor = (): void => {
+    router.delete(destroy.url(props.monitor.id));
+};
 </script>
 
 <template>
     <Head :title="monitor.name" />
 
-    <div
-        class="flex h-full flex-1 flex-col gap-4 overflow-x-auto rounded-xl p-4"
-    >
-        <div class="flex items-center justify-between">
-            <div>
-                <h1 class="text-2xl font-bold">{{ monitor.name }}</h1>
-                <p class="text-muted-foreground">
+    <div class="space-y-14">
+        <section>
+            <p
+                :class="[
+                    'text-section',
+                    { 'text-destructive': monitor.status === 'down' },
+                ]"
+            >
+                {{ statusLine }}
+            </p>
+            <h1 :class="['mt-3 wrap-anywhere', nameSize]">
+                {{ monitor.name }}
+            </h1>
+            <div
+                class="mt-6 flex flex-wrap items-center justify-between gap-x-8 gap-y-5"
+            >
+                <p class="min-w-0 text-xl wrap-anywhere">
+                    <template v-if="monitor.type === 'ip'">
+                        {{ monitor.url }}
+                    </template>
                     <a
+                        v-else
                         :href="monitor.url"
                         target="_blank"
                         rel="noopener noreferrer"
-                        class="hover:underline"
+                        class="underline underline-offset-4"
                     >
                         {{ monitor.url }}
                     </a>
                 </p>
-            </div>
-
-            <!-- Desktop: Show buttons, Mobile: Show 3-dot menu -->
-            <div class="hidden gap-2 md:flex">
-                <Link :href="edit(monitor.id)">
-                    <Button variant="outline">
-                        <Edit class="mr-2 h-4 w-4" />
-                        Edit
+                <div class="flex flex-wrap gap-3">
+                    <Button
+                        variant="outline"
+                        :disabled="isChangingActive"
+                        @click="toggleActive"
+                    >
+                        {{ monitor.is_active ? 'Pause' : 'Resume' }}
                     </Button>
-                </Link>
-                <Button variant="destructive" @click="deleteMonitor">
-                    <Trash2 class="mr-2 h-4 w-4" />
-                    Delete
-                </Button>
-            </div>
-
-            <!-- Mobile: 3-dot menu -->
-            <div class="md:hidden">
-                <Button
-                    variant="ghost"
-                    size="icon"
-                    @click="showActionSheet = true"
-                >
-                    <MoreVertical class="h-5 w-5" />
-                </Button>
-            </div>
-        </div>
-
-        <div class="grid gap-4 md:grid-cols-2">
-            <Card class="self-start">
-                <CardHeader>
-                    <CardTitle>Monitor Details</CardTitle>
-                </CardHeader>
-                <CardContent class="space-y-2 text-sm">
-                    <div class="flex justify-between">
-                        <span class="text-muted-foreground">Type:</span>
-                        <span class="font-medium">{{ monitor.type }}</span>
-                    </div>
-                    <div class="flex justify-between">
-                        <span class="text-muted-foreground">Method:</span>
-                        <span class="font-medium">{{ monitor.method }}</span>
-                    </div>
-                    <div class="flex justify-between">
-                        <span class="text-muted-foreground">Status:</span>
-                        <Badge
-                            :variant="
-                                monitor.is_active ? 'default' : 'secondary'
-                            "
-                        >
-                            {{ monitor.is_active ? 'Active' : 'Inactive' }}
-                        </Badge>
-                    </div>
-                    <div class="flex justify-between">
-                        <span class="text-muted-foreground"
-                            >Check Interval:</span
-                        >
-                        <span class="font-medium"
-                            >{{ monitor.check_interval }}s</span
-                        >
-                    </div>
-                    <div
-                        v-if="monitor.enable_content_validation"
-                        class="mt-4 rounded-md bg-muted p-2"
+                    <Button as-child variant="outline">
+                        <Link :href="edit(monitor.id)">Edit</Link>
+                    </Button>
+                    <Button
+                        variant="destructive"
+                        @click="isConfirmingDelete = true"
                     >
-                        <p class="text-xs font-medium">
-                            Content Validation Enabled
-                        </p>
-                        <p
-                            v-if="monitor.expected_title"
-                            class="text-xs text-muted-foreground"
-                        >
-                            Expected Title: {{ monitor.expected_title }}
-                        </p>
-                    </div>
+                        Delete
+                    </Button>
+                </div>
+            </div>
+        </section>
 
-                    <div
-                        v-if="
-                            monitor.domain_expires_at ||
-                            monitor.domain_error_message
-                        "
-                        class="mt-4 rounded-md border p-3"
+        <dl
+            class="grid grid-cols-2 gap-x-6 gap-y-8 border-t-3 border-foreground pt-6 lg:grid-cols-4"
+        >
+            <div
+                v-for="figure in figures"
+                :key="figure.label"
+                class="flex flex-col-reverse justify-end gap-2"
+            >
+                <dt class="text-muted-foreground">{{ figure.label }}</dt>
+                <dd class="text-figure whitespace-nowrap">
+                    {{ figure.value }}
+                </dd>
+            </div>
+        </dl>
+
+        <section>
+            <HeadingSmall title="Last 90 days" />
+            <UptimeBar :days="monitor.daily_status" class="h-14" />
+        </section>
+
+        <section class="min-w-0">
+            <HeadingSmall title="Response time" description="Last 24 hours" />
+            <ResponseChart
+                :points="responseTimes"
+                :check-interval="monitor.check_interval"
+            />
+        </section>
+
+        <div class="grid gap-x-12 gap-y-14 lg:grid-cols-2">
+            <section class="min-w-0">
+                <HeadingSmall title="What happened last time" />
+                <StepTimeline
+                    v-if="lastDowntime !== null"
+                    :steps="lastDowntime.steps"
+                />
+                <p v-else class="text-muted-foreground">
+                    It has never been down.
+                </p>
+            </section>
+
+            <div class="min-w-0 space-y-14">
+                <section v-if="monitor.type === 'website'">
+                    <HeadingSmall title="Domain and certificate" />
+                    <p
+                        v-if="expiries.length === 0"
+                        class="text-muted-foreground"
                     >
-                        <p class="mb-2 text-xs font-medium">
-                            Domain Expiration
-                        </p>
-                        <div
-                            v-if="monitor.domain_error_message"
-                            class="text-xs text-destructive"
+                        No expiry dates known yet.
+                    </p>
+                    <ul v-else class="divide-y divide-border">
+                        <li
+                            v-for="expiry in expiries"
+                            :key="expiry.name"
+                            class="py-4 first:pt-0"
                         >
-                            Error: {{ monitor.domain_error_message }}
-                        </div>
-                        <div
-                            v-else-if="monitor.domain_expires_at"
-                            class="space-y-1"
-                        >
-                            <div class="flex justify-between text-xs">
-                                <span class="text-muted-foreground"
-                                    >Expires:</span
+                            <div
+                                class="flex items-baseline justify-between gap-6"
+                            >
+                                <h3 class="text-lg font-bold">
+                                    {{ expiry.name }}
+                                </h3>
+                                <p
+                                    :class="[
+                                        'text-right text-lg font-bold',
+                                        {
+                                            'text-destructive':
+                                                expiry.info!.tone === 'danger',
+                                        },
+                                    ]"
                                 >
-                                <span
-                                    :class="`font-medium ${getDomainStatus(monitor.domain_days_until_expiration).color}`"
-                                >
-                                    {{
-                                        new Date(
-                                            monitor.domain_expires_at,
-                                        ).toLocaleDateString()
-                                    }}
-                                </span>
-                            </div>
-                            <div class="flex justify-between text-xs">
-                                <span class="text-muted-foreground"
-                                    >Days Remaining:</span
-                                >
-                                <Badge
-                                    :variant="
-                                        getDomainStatus(
-                                            monitor.domain_days_until_expiration,
-                                        ).variant
-                                    "
-                                >
-                                    {{
-                                        monitor.domain_days_until_expiration !==
-                                        null
-                                            ? monitor.domain_days_until_expiration
-                                            : 'N/A'
-                                    }}
-                                </Badge>
+                                    {{ expiry.info!.label }}
+                                </p>
                             </div>
                             <div
-                                v-if="monitor.domain_last_checked_at"
-                                class="text-xs text-muted-foreground"
+                                class="flex justify-between gap-6 text-muted-foreground"
                             >
-                                Last checked:
-                                {{
-                                    new Date(
-                                        monitor.domain_last_checked_at,
-                                    ).toLocaleString()
-                                }}
+                                <span class="wrap-anywhere">
+                                    {{ expiry.subject }}
+                                </span>
+                                <span class="text-right wrap-anywhere">
+                                    {{ expiry.info!.detail }}
+                                </span>
                             </div>
-                        </div>
-                        <div v-else class="text-xs text-muted-foreground">
-                            No domain expiration data available
-                        </div>
-                    </div>
-                </CardContent>
-            </Card>
-
-            <div>
-                <Card>
-                    <CardHeader class="flex items-center">
-                        <CardTitle>Recent Checks</CardTitle>
-                    </CardHeader>
-                    <CardContent
-                        v-if="!monitor.checks || monitor.checks.length === 0"
-                    >
-                        <div class="text-sm text-muted-foreground">
-                            No checks yet
-                        </div>
-                    </CardContent>
-                </Card>
-
-                <div
-                    v-if="monitor.checks && monitor.checks.length > 0"
-                    class="mt-2 space-y-2 px-2"
-                >
-                    <div
-                        v-for="check in monitor.checks.slice(0, 5)"
-                        :key="check.id"
-                        class="flex items-center justify-between rounded-md border p-2 text-sm"
-                    >
-                        <div class="flex items-center gap-2">
-                            <CheckCircle2
-                                v-if="check.status === 'up'"
-                                class="h-4 w-4 text-green-500"
-                            />
-                            <AlertCircle v-else class="h-4 w-4 text-red-500" />
-                            <span class="font-medium">{{
-                                check.status === 'up' ? 'Up' : 'Down'
-                            }}</span>
-                            <span
-                                v-if="check.response_time"
-                                class="text-muted-foreground"
+                            <p
+                                v-if="expiry.note !== null"
+                                class="text-sm text-muted-foreground"
                             >
-                                ({{ check.response_time }}ms)
-                            </span>
-                            <span
-                                v-if="check.status_code"
-                                class="text-muted-foreground"
+                                {{ expiry.note }}
+                            </p>
+                            <p
+                                v-if="expiry.checkedAt !== null"
+                                class="text-sm text-muted-foreground"
                             >
-                                [{{ check.status_code }}]
-                            </span>
+                                Checked at {{ formatTime(expiry.checkedAt) }}
+                            </p>
+                        </li>
+                    </ul>
+                </section>
+
+                <section v-if="monitor.enable_content_validation">
+                    <HeadingSmall title="What it should say" />
+                    <dl class="space-y-3">
+                        <div v-if="monitor.expected_title !== null">
+                            <dt class="text-muted-foreground">Page title</dt>
+                            <dd class="text-lg font-bold wrap-anywhere">
+                                {{ monitor.expected_title }}
+                            </dd>
                         </div>
-                        <span class="text-xs text-muted-foreground">
-                            {{ new Date(check.checked_at).toLocaleString() }}
-                        </span>
-                    </div>
-                </div>
+                        <div v-if="monitor.expected_content !== null">
+                            <dt class="text-muted-foreground">Text</dt>
+                            <dd class="line-clamp-4 text-lg wrap-anywhere">
+                                {{ monitor.expected_content }}
+                            </dd>
+                        </div>
+                    </dl>
+                </section>
+
+                <section>
+                    <HeadingSmall title="Recent checks" />
+                    <p
+                        v-if="monitor.checks.length === 0"
+                        class="text-muted-foreground"
+                    >
+                        No checks yet.
+                    </p>
+                    <ul v-else class="divide-y divide-border">
+                        <li
+                            v-for="check in monitor.checks"
+                            :key="check.id"
+                            class="flex items-baseline justify-between gap-6 py-2.5 first:pt-0"
+                        >
+                            <span class="min-w-0 wrap-anywhere">
+                                <strong
+                                    :class="{
+                                        'text-destructive':
+                                            check.status === 'down',
+                                    }"
+                                >
+                                    {{ STATUSES[check.status].label }}
+                                </strong>
+                                {{
+                                    [
+                                        check.status_code,
+                                        check.status === 'down'
+                                            ? null
+                                            : `${check.response_time} ms`,
+                                        check.error_message,
+                                    ]
+                                        .filter((detail) => detail !== null)
+                                        .join(' · ')
+                                }}
+                            </span>
+                            <time
+                                :datetime="check.checked_at"
+                                class="shrink-0 text-muted-foreground"
+                            >
+                                {{ formatTime(check.checked_at) }}
+                            </time>
+                        </li>
+                    </ul>
+                </section>
             </div>
         </div>
 
-        <Card>
-            <CardHeader>
-                <CardTitle
-                    >Downtime History ({{
-                        monitor.downtimes?.length
-                    }})</CardTitle
+        <section v-if="monitor.downtimes.length > 0">
+            <HeadingSmall title="Latest downtimes" />
+            <ul class="divide-y divide-border">
+                <li
+                    v-for="downtime in listedDowntimes"
+                    :key="downtime.id"
+                    class="flex items-baseline justify-between gap-6 py-3 text-lg first:pt-0"
                 >
-                <CardDescription
-                    >Past incidents when the monitor was down</CardDescription
-                >
-            </CardHeader>
-            <CardContent>
-                <div
-                    v-if="!monitor.downtimes || monitor.downtimes.length === 0"
-                    class="text-sm text-muted-foreground"
-                >
-                    No downtime recorded
-                </div>
-                <div v-else>
-                    <div class="space-y-2">
-                        <div
-                            v-for="downtime in paginatedDowntimes"
-                            :key="downtime.id"
-                            class="flex items-center justify-between rounded-md border p-3"
-                        >
-                            <div>
-                                <p class="font-medium">
-                                    {{
-                                        new Date(
-                                            downtime.started_at,
-                                        ).toLocaleString()
-                                    }}
-                                </p>
-                                <p
-                                    v-if="downtime.ended_at"
-                                    class="text-sm text-muted-foreground"
-                                >
-                                    Ended:
-                                    {{
-                                        new Date(
-                                            downtime.ended_at,
-                                        ).toLocaleString()
-                                    }}
-                                </p>
-                                <p v-else class="text-sm text-green-600">
-                                    Currently Down
-                                </p>
-                            </div>
-                            <Badge variant="destructive">
-                                {{
-                                    formatDuration(
-                                        getDowntimeDuration(downtime),
-                                    )
-                                }}
-                            </Badge>
-                        </div>
-                    </div>
-
-                    <!-- Pagination -->
-                    <div
-                        v-if="downtimeTotalPages > 1"
-                        class="mt-4 flex items-center justify-center gap-2"
+                    <time :datetime="downtime.started_at">
+                        {{ formatTime(downtime.started_at) }}
+                    </time>
+                    <strong
+                        v-if="downtime.ended_at === null"
+                        class="text-destructive"
                     >
-                        <Button
-                            variant="outline"
-                            size="sm"
-                            :disabled="downtimePage === 1"
-                            @click="downtimePage--"
-                        >
-                            <ChevronLeft class="h-4 w-4" />
-                            Previous
-                        </Button>
-                        <Button
-                            variant="outline"
-                            size="sm"
-                            :disabled="downtimePage === downtimeTotalPages"
-                            @click="downtimePage++"
-                        >
-                            Next
-                            <ChevronRight class="ml-2 h-4 w-4" />
-                        </Button>
-                    </div>
-                </div>
-            </CardContent>
-        </Card>
+                        Still down
+                    </strong>
+                    <strong v-else>
+                        {{ formatDuration(downtime.duration_seconds ?? 0) }}
+                    </strong>
+                </li>
+            </ul>
+            <div v-if="downtimePages > 1" class="mt-6 flex items-center gap-4">
+                <Button
+                    variant="outline"
+                    :disabled="downtimePage === 1"
+                    @click="downtimePage--"
+                >
+                    Previous
+                </Button>
+                <span>{{ downtimePage }} of {{ downtimePages }}</span>
+                <Button
+                    variant="outline"
+                    :disabled="downtimePage === downtimePages"
+                    @click="downtimePage++"
+                >
+                    Next
+                </Button>
+            </div>
+        </section>
 
-        <!-- Mobile Action Sheet -->
-        <ActionSheetRoot v-model:open="showActionSheet">
-            <ActionSheet
-                :buttons="actionSheetButtons"
-                :header="props.monitor.name"
-                @action="showActionSheet = false"
-            />
-        </ActionSheetRoot>
+        <ConfirmDialog
+            v-model:open="isConfirmingDelete"
+            :title="`Delete ${monitor.name}?`"
+            description="Its checks and downtimes are deleted with it. This cannot be undone."
+            confirm-label="Delete monitor"
+            @confirm="deleteMonitor"
+        />
     </div>
 </template>

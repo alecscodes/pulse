@@ -1,87 +1,36 @@
 <script setup lang="ts">
 import Heading from '@/components/Heading.vue';
-import { Button } from '@/components/ui/button';
-import { Separator } from '@/components/ui/separator';
+import { useNavigation } from '@/composables/useNavigation';
 import { toUrl, urlIsActive } from '@/lib/utils';
-import { edit as editAppearance } from '@/routes/appearance';
-import { index as bannedIpsIndex } from '@/routes/banned-ips';
-import { edit as editMonitoring } from '@/routes/monitoring';
-import { edit as editProfile } from '@/routes/profile';
-import { edit as editRegistration } from '@/routes/registration';
-import { show } from '@/routes/two-factor';
-import { edit as editPassword } from '@/routes/user-password';
-import { type NavItem } from '@/types';
-import { Link } from '@inertiajs/vue3';
+import { Link, usePage } from '@inertiajs/vue3';
 
-const sidebarNavItems: NavItem[] = [
-    {
-        title: 'Profile',
-        href: editProfile(),
-    },
-    {
-        title: 'Monitoring',
-        href: editMonitoring(),
-    },
-    {
-        title: 'Registration',
-        href: editRegistration(),
-    },
-    {
-        title: 'Banned IPs',
-        href: bannedIpsIndex(),
-    },
-    {
-        title: 'Password',
-        href: editPassword(),
-    },
-    {
-        title: 'Two-Factor Auth',
-        href: show(),
-    },
-    {
-        title: 'Appearance',
-        href: editAppearance(),
-    },
-];
-
-const currentPath = typeof window !== undefined ? window.location.pathname : '';
+const page = usePage();
+const { settings } = useNavigation();
 </script>
 
 <template>
-    <div class="px-4 py-6">
-        <Heading
-            title="Settings"
-            description="Manage your profile and account settings"
-        />
+    <div>
+        <Heading title="Settings" />
 
-        <div class="flex flex-col lg:flex-row lg:space-x-12">
-            <aside class="w-full max-w-xl lg:w-48">
-                <nav class="flex flex-col space-y-1 space-x-0">
-                    <Button
-                        v-for="item in sidebarNavItems"
-                        :key="toUrl(item.href)"
-                        variant="ghost"
-                        :class="[
-                            'w-full justify-start',
-                            { 'bg-muted': urlIsActive(item.href, currentPath) },
-                        ]"
-                        as-child
-                    >
-                        <Link :href="item.href">
-                            <component :is="item.icon" class="h-4 w-4" />
-                            {{ item.title }}
-                        </Link>
-                    </Button>
-                </nav>
-            </aside>
+        <nav
+            aria-label="Settings"
+            class="mb-10 flex gap-x-6 gap-y-1 overflow-x-auto border-b border-border md:flex-wrap md:gap-x-8"
+        >
+            <Link
+                v-for="item in settings"
+                :key="toUrl(item.href)"
+                :href="item.href"
+                :aria-current="
+                    urlIsActive(item.href, page.url) ? 'page' : undefined
+                "
+                class="border-b-4 border-transparent py-3 text-lg font-semibold whitespace-nowrap text-muted-foreground hover:text-foreground aria-[current=page]:border-foreground aria-[current=page]:text-foreground"
+            >
+                {{ item.title }}
+            </Link>
+        </nav>
 
-            <Separator class="my-6 lg:hidden" />
-
-            <div class="flex-1 md:max-w-2xl">
-                <section class="max-w-xl space-y-12">
-                    <slot />
-                </section>
-            </div>
+        <div class="max-w-3xl space-y-14">
+            <slot />
         </div>
     </div>
 </template>

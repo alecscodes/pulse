@@ -24,7 +24,10 @@ class MonitoringUpdateRequest extends FormRequest
     {
         return [
             'telegram_bot_token' => ['nullable', 'string', 'max:255'],
+            'remove_telegram_bot_token' => ['boolean'],
             'telegram_chat_id' => ['nullable', 'string', 'max:255'],
+            'digest_hour' => ['required', 'integer', 'between:6,20'],
+            'timezone' => ['required', 'timezone:all_with_bc'],
         ];
     }
 }

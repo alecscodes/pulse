@@ -122,10 +122,11 @@ Something broken after an update? Run `php artisan optimize:clear`, then `php ar
 
 - 🔄 **Multi-site monitoring** with custom check intervals
 - 🌐 **HTTP/HTTPS support** with custom headers & query parameters
-- 🔒 **SSL certificate monitoring** - automatic daily checks with expiration alerts
-- 🌍 **Domain expiration monitoring** - automatic daily checks with expiration alerts via WHOIS
+- 🔒 **SSL certificate monitoring** - validity, hostname and expiration, checked daily
+- 🌍 **Domain expiration monitoring** - read from the registry over RDAP, with WHOIS as fallback
+- ☀️ **One morning summary** for expiring domains and certificates, never at night
 - ✅ **Content validation** to ensure your site returns expected content
-- 📱 **Telegram notifications** for instant alerts when sites go down
+- 📱 **Telegram notifications** at any hour when sites go down and recover
 - 📊 **Dashboard & analytics** to track uptime and response time
 - 🔐 **Two-factor authentication** for enhanced security
 - 🌙 **Dark mode** for comfortable monitoring
@@ -156,11 +157,11 @@ You can set either validation type independently, or both together. When both ar
 
 ### 🔒 SSL Certificate Monitoring
 
-Pulse automatically monitors SSL certificates for all HTTPS monitors daily:
+Pulse checks the certificate of every HTTPS monitor daily:
 
-- Checks certificate validity and expiration dates
-- Sends Telegram notifications when certificates expire within 30 days or are already expired
-- Stores certificate details (issuer, validity dates) with each monitor check
+- Tells apart an expired certificate, an invalid one (wrong host, untrusted issuer) and a server that did not answer
+- Shows the issuer and the expiration date on the monitor page
+- Adds certificates that expire soon to the [morning summary](#-telegram-notifications)
 
 **Manual check:**
 
@@ -170,16 +171,18 @@ php artisan ssl:check
 
 ### 🌍 Domain Expiration Monitoring
 
-Pulse automatically monitors domain expiration for all active monitors daily:
+Pulse looks up the expiration date of every monitored domain daily:
 
-- Queries WHOIS servers to check expiration dates
-- Sends Telegram notifications when domains expire within 30 days or are already expired
-- Stores expiration details with each monitor
+- Asks the registry over RDAP, then over WHOIS (outgoing port 43) when RDAP has no date
+- Finds the registered domain on its own (`shop.example.co.uk` → `example.co.uk`)
+- Keeps the last known date when a lookup fails
+- Some registries, such as `.de` and `.eu`, do not publish the date: enter it in the monitor form to be reminded anyway
 
 **Manual check:**
 
 ```bash
-php artisan domain:check
+php artisan domain:check                 # Update all monitors
+php artisan domain:lookup example.com    # Show what the registry answers, without saving
 ```
 
 ---
@@ -193,13 +196,26 @@ Set up Telegram notifications to receive instant alerts:
 1. Create a bot via [@BotFather](https://t.me/BotFather) on Telegram
 2. Get your bot token and chat ID
 3. Navigate to **Settings → Monitoring** in the dashboard
-4. Enter your bot credentials
+4. Enter your bot credentials, then choose the hour and timezone of the daily summary
+
+**What arrives and when:**
+
+- **Down, still down (every 10 minutes) and recovered**: right away, day and night
+- **Domains and SSL certificates**: one message a day, at 09:00 by default, only when something reaches 30, 14, 7, 3, 1 or 0 days left. Expired ones are repeated daily
+
+The timezone is taken from the browser of the first administrator who logs in, until you choose one.
 
 ### 👥 Registration Control
 
 - Registration is **automatically enabled** for the first user
 - Registration is **automatically disabled** after the first user is created
 - Manual control available via **Settings → Registration**
+- The first account is the **administrator**. Only administrators see the logs and the monitoring, registration and banned IP settings
+
+```bash
+php artisan user:admin user@example.com             # Make an account administrator
+php artisan user:admin user@example.com --revoke    # Take the rights away
+```
 
 ### 🚫 IP Banning
 
@@ -207,9 +223,16 @@ Pulse automatically bans IPs for suspicious activity:
 
 **Automatic bans triggered by:**
 
-- 2 failed login attempts
-- Accessing non-existent routes (e.g., `/wp-admin`)
-- Automatically detects and bans related IPs (client, forwarded, proxy, server)
+- 2 failed login attempts within an hour (a successful login resets the count)
+- Asking for addresses that only scanners look for (e.g., `/wp-admin`, `/.env`)
+
+Logged in users and addresses on the local network are never banned for a missing page.
+
+**Behind a reverse proxy:** private networks and Cloudflare are trusted automatically. For any other proxy, set its address in `.env`, otherwise all visitors share the proxy's IP:
+
+```bash
+TRUSTED_PROXIES=203.0.113.10,198.51.100.0/24
+```
 
 Bans expire after 90 days (`ip:unban --expired` runs daily).
 
@@ -254,6 +277,9 @@ Pulse includes several helpful Artisan commands:
 | `php artisan monitors:check` | Manually trigger monitor checks |
 | `php artisan ssl:check` | Manually check SSL certificates for all active HTTPS monitors (runs automatically daily) |
 | `php artisan domain:check` | Manually check domain expiration for all active monitors (runs automatically daily) |
+| `php artisan domain:lookup <domain>` | Show the expiration date the registry publishes, without saving it |
+| `php artisan notifications:digest --force` | Send the summary of expiring domains and certificates now |
+| `php artisan user:admin <email>` | Make an account administrator (`--revoke` takes the rights away) |
 | `php artisan logs:cleanup` | Clean up old logs based on configurable retention periods (runs automatically daily) |
 | `php artisan logs:cleanup --dry-run` | Preview what logs would be deleted without actually deleting them |
 | `php artisan monitor-history:cleanup` | Delete old monitor history (daily, 30 days retention) |
@@ -265,8 +291,8 @@ Pulse includes several helpful Artisan commands:
 
 | Category | Technology |
 |----------|-----------|
-| **Backend** | Laravel 12 · PHP 8.4+ |
-| **Frontend** | Vue 3 · Inertia v2 · Tailwind CSS v4 |
+| **Backend** | Laravel 13 · PHP 8.4+ |
+| **Frontend** | Vue 3 · Inertia v3 · Tailwind CSS v4 |
 | **Database** | SQLite (MySQL/PostgreSQL supported) |
 | **Deployment** | Docker · Hosting |
 | **Testing** | Pest PHP v4 |

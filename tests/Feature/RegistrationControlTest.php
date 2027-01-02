@@ -122,16 +122,16 @@ test('registration POST request succeeds when registration is enabled', function
     expect(User::where('email', 'newuser@example.com')->exists())->toBeTrue();
 });
 
-test('authenticated user can access registration settings page', function () {
-    $user = User::factory()->create();
+test('administrator can access registration settings page', function () {
+    $user = User::factory()->admin()->create();
     $this->actingAs($user);
 
     $response = $this->get('/settings/registration');
     $response->assertSuccessful();
 });
 
-test('authenticated user can update registration settings', function () {
-    $user = User::factory()->create();
+test('administrator can update registration settings', function () {
+    $user = User::factory()->admin()->create();
     $this->actingAs($user);
 
     $response = $this->patch('/settings/registration', [
@@ -142,8 +142,8 @@ test('authenticated user can update registration settings', function () {
     expect(filter_var(Setting::get('registration_enabled'), FILTER_VALIDATE_BOOLEAN))->toBeTrue();
 });
 
-test('authenticated user can disable registration', function () {
-    $user = User::factory()->create();
+test('administrator can disable registration', function () {
+    $user = User::factory()->admin()->create();
     $this->actingAs($user);
     Setting::set('registration_enabled', '1');
 
@@ -171,4 +171,39 @@ test('login page does not show register link when registration is disabled', fun
     $response->assertSuccessful();
     $response->assertDontSee('Sign up', false);
     $response->assertDontSee('Don\'t have an account?', false);
+});
+
+test('the first account becomes the administrator, later ones do not', function () {
+    $payload = ['name' => 'User', 'password' => 'password', 'password_confirmation' => 'password', 'terms' => '1'];
+
+    $this->post('/register', ['email' => 'first@example.com', ...$payload]);
+    auth()->logout();
+    Setting::set('registration_enabled', '1');
+    $this->post('/register', ['email' => 'second@example.com', 'is_admin' => true, ...$payload]);
+
+    expect(User::firstWhere('email', 'first@example.com')->is_admin)->toBeTrue()
+        ->and(User::firstWhere('email', 'second@example.com')->is_admin)->toBeFalse();
+});
+
+test('when the only administrator leaves, the oldest account takes over', function () {
+    $admin = User::factory()->admin()->create();
+    $oldest = User::factory()->create();
+    User::factory()->create();
+
+    $admin->delete();
+
+    expect(User::where('is_admin', true)->sole()->id)->toBe($oldest->id);
+});
+
+test('user:admin command gives and removes administrator rights', function () {
+    $admin = User::factory()->admin()->create();
+    $user = User::factory()->create();
+
+    $this->artisan('user:admin', ['email' => $admin->email, '--revoke' => true])->assertFailed();
+    $this->artisan('user:admin', ['email' => $user->email])->assertSuccessful();
+    $this->artisan('user:admin', ['email' => $admin->email, '--revoke' => true])->assertSuccessful();
+    $this->artisan('user:admin', ['email' => 'nobody@example.com'])->assertFailed();
+
+    expect($user->refresh()->is_admin)->toBeTrue()
+        ->and($admin->refresh()->is_admin)->toBeFalse();
 });

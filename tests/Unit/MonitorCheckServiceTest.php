@@ -30,9 +30,11 @@ function fakeBrowserContentValidation(string $title, string $textContent = ''): 
     });
 }
 
-test('checkConnectivity returns true when internet is available', function () {
+test('checkConnectivity returns true when any target answers', function () {
     Http::fake([
-        'www.google.com' => Http::response('OK', 200),
+        'www.google.com/*' => Http::failedConnection(),
+        'www.cloudflare.com/*' => Http::response('Too many requests', 429),
+        'www.apple.com/*' => Http::failedConnection(),
     ]);
 
     $service = new MonitorCheckService;
@@ -339,3 +341,40 @@ test('createCheck creates a monitor check record', function () {
     expect($check->response_time)->toBe(150);
     expect($check->status_code)->toBe(200);
 });
+
+test('checkMonitor keeps the query string of the URL', function (string $url, array $parameters, string $expected) {
+    Http::fake(['*' => Http::response('OK')]);
+    $monitor = Monitor::factory()->create(['type' => 'website', 'url' => $url, 'method' => 'GET', 'parameters' => $parameters]);
+
+    app(MonitorCheckService::class)->checkMonitor($monitor);
+
+    Http::assertSent(fn ($request) => $request->url() === $expected);
+})->with([
+    'no parameters' => ['https://example.com/health?token=abc', [], 'https://example.com/health?token=abc'],
+    'added to a query string' => ['https://example.com/health?token=abc', ['page' => '1'], 'https://example.com/health?token=abc&page=1'],
+    'without a query string' => ['https://example.com/health', ['page' => '1', 'debug' => ''], 'https://example.com/health?page=1&debug='],
+]);
+
+test('createCheck adds to the totals of the day', function () {
+    $monitor = Monitor::factory()->create();
+    $result = ['response_time' => 100, 'status_code' => 200, 'error_message' => null, 'content_valid' => null];
+
+    foreach (['up', 'up', 'down'] as $status) {
+        app(MonitorCheckService::class)->createCheck($monitor, ['status' => $status, ...$result]);
+    }
+
+    expect($monitor->dailyStats()->sole()->only(['date', 'checks_count', 'failed_checks_count', 'response_time_total']))
+        ->toBe(['date' => now()->toDateString(), 'checks_count' => 3, 'failed_checks_count' => 1, 'response_time_total' => 200]);
+});
+
+test('local targets are recognised', function (string $type, string $url, bool $expected) {
+    $monitor = Monitor::factory()->make(['type' => $type, 'url' => $url]);
+
+    expect(app(MonitorCheckService::class)->isLocalTarget($monitor))->toBe($expected);
+})->with([
+    ['ip', '192.168.1.1', true],
+    ['ip', '203.0.113.5', false],
+    ['website', 'http://localhost:8080', true],
+    ['website', 'http://[::1]/', true],
+    ['website', 'https://example.com', false],
+]);

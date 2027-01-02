@@ -2,203 +2,136 @@
 
 namespace App\Services;
 
+use App\Enums\DomainStatus;
 use App\Models\Monitor;
-use Carbon\Carbon;
-use Illuminate\Support\Facades\Cache;
+use App\Models\Setting;
+use App\Services\Domain\DomainLookupResult;
+use App\Services\Domain\PublicSuffixList;
+use App\Services\Domain\RdapClient;
+use App\Services\Domain\WhoisClient;
+use Carbon\CarbonInterface;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
 
 class DomainExpirationService
 {
-    private const int TIMEOUT = 10;
+    /**
+     * Create a new service instance.
+     */
+    public function __construct(
+        private PublicSuffixList $suffixes,
+        private RdapClient $rdap,
+        private WhoisClient $whois,
+    ) {}
 
-    private const int EXPIRATION_WARNING_DAYS = 30;
-
-    private const int CACHE_TTL = 3600;
-
-    private const array WHOIS_SERVERS = [
-        'com' => 'whois.verisign-grs.com',
-        'net' => 'whois.verisign-grs.com',
-        'org' => 'whois.pir.org',
-        'info' => 'whois.afilias.net',
-        'biz' => 'whois.neulevel.biz',
-        'us' => 'whois.nic.us',
-        'uk' => 'whois.nic.uk',
-        'de' => 'whois.denic.de',
-        'fr' => 'whois.afnic.fr',
-        'it' => 'whois.nic.it',
-        'es' => 'whois.nic.es',
-        'nl' => 'whois.domain-registry.nl',
-        'eu' => 'whois.eu',
-        'io' => 'whois.nic.io',
-        'co' => 'whois.nic.co',
-        'dev' => 'whois.nic.google',
-        'app' => 'whois.nic.google',
-        'store' => 'whois.nic.store',
-        'ro' => 'whois.rotld.ro',
-    ];
-
-    private const array DATE_PATTERNS = [
-        '/expir[^:]*:\s*(\d{4}[-.\/]\d{2}[-.\/]\d{2})/i',
-        '/expir[^:]*:\s*(\d{2}[-.\/]\d{2}[-.\/]\d{4})/i',
-        '/Registry Expiry Date:\s*(\d{4}-\d{2}-\d{2})/i',
-        '/expires[^:]*:\s*(\d{4}-\d{2}-\d{2})/i',
-    ];
-
-    public function getDomainExpiration(Monitor $monitor): array
+    /**
+     * Calendar days from today (in the configured timezone) until the given date, negative once it has passed.
+     */
+    public static function daysUntil(CarbonInterface $date): int
     {
-        $domain = $this->extractDomain($monitor->url);
+        $today = Carbon::parse(today(Setting::timezone())->toDateString());
 
-        if (! $domain) {
-            $this->logError($monitor, 'Could not extract domain from URL', ['url' => $monitor->url]);
+        return (int) $today->diffInDays(Carbon::parse($date->toDateString()), false);
+    }
 
-            return $this->errorResult('Could not extract domain from URL');
+    /**
+     * The domain registered at a registry for this URL or host, null when there is none.
+     */
+    public function registrableDomain(string $url): ?string
+    {
+        $host = parse_url($url, PHP_URL_HOST) ?: (str_contains($url, '/') ? null : $url);
+
+        return $host === null ? null : $this->suffixes->registrableDomain($host);
+    }
+
+    /**
+     * Ask the registry when the domain expires: RDAP first, WHOIS when RDAP gives no date.
+     */
+    public function lookup(string $domain): DomainLookupResult
+    {
+        $rdap = $this->rdap->lookup($domain);
+
+        if ($rdap->isConclusive() && $rdap->status !== DomainStatus::NotPublished) {
+            return $rdap;
         }
 
-        // Cache only scalars: the cache store does not unserialize objects (serializable_classes = false).
-        $result = Cache::remember("domain_expiration_{$domain}", self::CACHE_TTL, fn () => $this->queryWhois($domain, $monitor));
+        $whois = $this->whois->lookup($domain);
 
-        if (! $result['expires_at']) {
-            return $result;
+        if ($rdap->status === DomainStatus::NotPublished) {
+            return $whois->expiresAt === null ? $rdap : $whois;
         }
 
-        $expiresAt = Carbon::parse($result['expires_at']);
-        $daysUntilExpiration = self::daysUntil($expiresAt);
+        if ($whois->isConclusive() || $rdap->server === null) {
+            return $whois;
+        }
 
-        if ($this->isExpiringSoon($daysUntilExpiration)) {
-            Log::channel('database')->warning('Domain expiring soon', [
+        return DomainLookupResult::failed("{$rdap->error}. {$whois->error}", $whois->source, $whois->server);
+    }
+
+    /**
+     * Look up the monitor's domain and store what was learned.
+     *
+     * @param  DomainLookupResult|null  $result  an answer already fetched for the same domain
+     */
+    public function refresh(Monitor $monitor, ?DomainLookupResult $result = null): DomainLookupResult
+    {
+        $domain = $monitor->type === 'website' ? $this->registrableDomain($monitor->url) : null;
+
+        $result = $domain === null
+            ? new DomainLookupResult(DomainStatus::NotApplicable)
+            : $result ?? $this->lookup($domain);
+
+        $this->store($monitor, $domain, $result);
+
+        if ($result->status === DomainStatus::Failed) {
+            Log::channel('database')->warning('Domain expiration check failed', [
                 'category' => 'domain',
                 'monitor_id' => $monitor->id,
                 'monitor_name' => $monitor->name,
                 'domain' => $domain,
-                'days_until_expiration' => $daysUntilExpiration,
+                'server' => $result->server,
+                'error' => $result->error,
             ]);
         }
 
-        return [
-            'expires_at' => $expiresAt,
-            'days_until_expiration' => $daysUntilExpiration,
-            'error_message' => null,
-        ];
+        return $result;
     }
 
     /**
-     * Whole days from today until the given date, 0 once it has passed.
+     * A failed lookup never erases a date the registry gave earlier for the same domain, and a
+     * date entered by hand is only used while the registry has not given one.
      */
-    public static function daysUntil(Carbon $date): int
+    private function store(Monitor $monitor, ?string $domain, DomainLookupResult $result): void
     {
-        return max(0, (int) today()->diffInDays($date->copy()->startOfDay(), false));
-    }
+        $sameDomain = $monitor->domain_name === null || $monitor->domain_name === $domain;
+        $knownFromRegistry = $sameDomain && $monitor->domain_source !== 'manual' ? $monitor->domain_expires_at : null;
 
-    public function isExpiringSoon(?int $daysUntilExpiration): bool
-    {
-        return $daysUntilExpiration !== null && $daysUntilExpiration <= self::EXPIRATION_WARNING_DAYS;
-    }
+        $registryDate = $result->expiresAt ?? match ($result->status) {
+            DomainStatus::NotApplicable, DomainStatus::NotPublished => null,
+            default => $knownFromRegistry,
+        };
 
-    private function extractDomain(string $url): ?string
-    {
-        $host = parse_url($url, PHP_URL_HOST);
+        $manualDate = $result->status === DomainStatus::NotApplicable ? null : $monitor->domain_manual_expires_at;
+        $expiresAt = $registryDate ?? $manualDate;
 
-        if (! $host) {
-            return null;
+        $monitor->fill([
+            'domain_name' => $domain,
+            'domain_status' => $result->status,
+            'domain_source' => match (true) {
+                $result->expiresAt !== null => $result->source,
+                $registryDate !== null => $monitor->domain_source,
+                $manualDate !== null => 'manual',
+                default => null,
+            },
+            'domain_expires_at' => $expiresAt?->toDateString(),
+            'domain_error_message' => $result->error,
+            'domain_last_checked_at' => now(),
+        ]);
+
+        if ($monitor->isDirty('domain_expires_at') || ! $sameDomain) {
+            $monitor->domain_notified_threshold = null;
         }
 
-        $host = strtok($host, ':');
-        $host = str_starts_with($host, 'www.') ? substr($host, 4) : $host;
-
-        $parts = explode('.', $host);
-        if (count($parts) < 2) {
-            return $host;
-        }
-
-        // Handle multi-part TLDs (e.g., co.uk, com.au)
-        $multiPartTlds = ['co.uk', 'com.au', 'co.za', 'com.br', 'co.jp', 'com.mx'];
-        $tld = strtolower(end($parts));
-        $secondLevel = strtolower($parts[count($parts) - 2] ?? '');
-
-        if (in_array("{$secondLevel}.{$tld}", $multiPartTlds, true) && count($parts) >= 3) {
-            return implode('.', array_slice($parts, -3));
-        }
-
-        return implode('.', array_slice($parts, -2));
-    }
-
-    private function queryWhois(string $domain, Monitor $monitor): array
-    {
-        $parts = explode('.', $domain);
-        $tld = strtolower(end($parts));
-        $whoisServer = self::WHOIS_SERVERS[$tld] ?? 'whois.iana.org';
-
-        try {
-            $socket = @fsockopen($whoisServer, 43, $errno, $errstr, self::TIMEOUT);
-
-            if (! $socket) {
-                $this->logError($monitor, $errstr ?: 'Connection failed', ['domain' => $domain, 'whois_server' => $whoisServer]);
-
-                return $this->errorResult($errstr ?: 'Connection failed');
-            }
-
-            stream_set_timeout($socket, self::TIMEOUT);
-            fwrite($socket, "{$domain}\r\n");
-            $response = stream_get_contents($socket);
-            fclose($socket);
-
-            if (empty($response)) {
-                $this->logError($monitor, 'Empty WHOIS response', ['domain' => $domain]);
-
-                return $this->errorResult('Empty WHOIS response');
-            }
-
-            return $this->parseWhoisResponse($response, $domain, $monitor);
-        } catch (\Exception $e) {
-            $this->logError($monitor, $e->getMessage(), ['domain' => $domain]);
-
-            return $this->errorResult($e->getMessage());
-        }
-    }
-
-    private function parseWhoisResponse(string $response, string $domain, Monitor $monitor): array
-    {
-        foreach (self::DATE_PATTERNS as $pattern) {
-            if (preg_match($pattern, $response, $matches)) {
-                try {
-                    $dateString = str_replace(['/', '.'], '-', $matches[1]);
-                    // Handle DD-MM-YYYY format
-                    if (preg_match('/^(\d{2})-(\d{2})-(\d{4})$/', $dateString, $dateParts)) {
-                        $dateString = "{$dateParts[3]}-{$dateParts[2]}-{$dateParts[1]}";
-                    }
-                    return [
-                        'expires_at' => Carbon::parse($dateString)->toDateString(),
-                        'error_message' => null,
-                    ];
-                } catch (\Exception $e) {
-                    $this->logError($monitor, 'Invalid date format in WHOIS response', ['domain' => $domain, 'exception' => $e->getMessage()]);
-
-                    return $this->errorResult('Invalid date format in WHOIS response');
-                }
-            }
-        }
-
-        $this->logError($monitor, 'Could not parse expiration date from WHOIS response', ['domain' => $domain]);
-
-        return $this->errorResult('Could not parse expiration date from WHOIS response');
-    }
-
-    private function logError(Monitor $monitor, string $error, array $context = []): void
-    {
-        Log::channel('database')->error('Domain expiration check failed', array_merge([
-            'category' => 'domain',
-            'monitor_id' => $monitor->id,
-            'monitor_name' => $monitor->name,
-            'error' => $error,
-        ], $context));
-    }
-
-    private function errorResult(string $message): array
-    {
-        return [
-            'expires_at' => null,
-            'days_until_expiration' => null,
-            'error_message' => $message,
-        ];
+        $monitor->save();
     }
 }

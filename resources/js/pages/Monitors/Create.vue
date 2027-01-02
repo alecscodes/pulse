@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import Heading from '@/components/Heading.vue';
+import MonitorForm from '@/pages/Monitors/MonitorForm.vue';
 import { create, index as monitorsIndex } from '@/routes/monitors';
 import { Head } from '@inertiajs/vue3';
-import MonitorForm from './MonitorForm.vue';
 
 defineOptions({
     layout: {
@@ -11,7 +12,7 @@ defineOptions({
                 href: monitorsIndex(),
             },
             {
-                title: 'Create Monitor',
+                title: 'Add monitor',
                 href: create(),
             },
         ],
@@ -20,18 +21,14 @@ defineOptions({
 </script>
 
 <template>
-    <Head title="Create Monitor" />
+    <Head title="Add monitor" />
 
-    <div
-        class="flex h-full flex-1 flex-col gap-4 overflow-x-auto rounded-xl p-4"
-    >
-        <div>
-            <h1 class="text-2xl font-bold">Create Monitor</h1>
-            <p class="text-muted-foreground">
-                Add a new website or IP to monitor
-            </p>
-        </div>
+    <div>
+        <Heading
+            title="Add monitor"
+            description="A website or a server that Pulse checks for you."
+        />
 
-        <MonitorForm mode="create" />
+        <MonitorForm />
     </div>
 </template>

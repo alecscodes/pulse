@@ -2,8 +2,11 @@
 
 use App\Models\Monitor;
 use App\Models\User;
+use Illuminate\Support\Facades\Queue;
 
 use function Pest\Laravel\actingAs;
+
+beforeEach(fn () => Queue::fake());
 
 it('can view monitors index page in browser', function () {
     $user = User::factory()->withoutTwoFactor()->create([
@@ -20,8 +23,8 @@ it('can view monitors index page in browser', function () {
         ->navigate('/monitors');
 
     $page->assertSee($monitor->name)
-        ->assertNoJavascriptErrors()
-        ->assertNoConsoleLogs();
+        ->assertNoJavaScriptErrors();
+    expect(consoleMessages($page))->toBe([]);
 });
 
 it('can view create monitor page in browser', function () {
@@ -30,14 +33,12 @@ it('can view create monitor page in browser', function () {
         'password' => 'password',
     ]);
 
-    $page = visit('/login')
-        ->type('email', 'test@example.com')
-        ->type('password', 'password')
-        ->click('Log in')
-        ->navigate('/monitors/create');
+    actingAs($user);
 
-    $page->assertNoJavascriptErrors()
-        ->assertNoConsoleLogs();
+    $page = visit('/monitors/create');
+
+    $page->assertNoJavaScriptErrors();
+    expect(consoleMessages($page))->toBe([]);
 });
 
 it('can create a monitor through browser', function () {
@@ -46,16 +47,14 @@ it('can create a monitor through browser', function () {
         'password' => 'password',
     ]);
 
-    $page = visit('/login')
-        ->type('email', 'test@example.com')
-        ->type('password', 'password')
-        ->click('Log in')
-        ->navigate('/monitors/create')
-        ->assertNoJavascriptErrors();
+    actingAs($user);
+
+    $page = visit('/monitors/create')
+        ->assertNoJavaScriptErrors();
 
     $page->type('name', 'Test Monitor')
         ->type('url', 'https://example.com')
-        ->select('type', 'website')
+        ->click('Website')
         ->type('check_interval', '60')
         ->click('Create Monitor')
         ->assertSee('Monitor created successfully')
@@ -71,16 +70,14 @@ it('can view monitor details in browser', function () {
     ]);
     $monitor = Monitor::factory()->create(['user_id' => $user->id]);
 
-    $page = visit('/login')
-        ->type('email', 'test@example.com')
-        ->type('password', 'password')
-        ->click('Log in')
-        ->navigate("/monitors/{$monitor->id}");
+    actingAs($user);
+
+    $page = visit("/monitors/{$monitor->id}");
 
     $page->assertSee($monitor->name)
         ->assertSee($monitor->url)
-        ->assertNoJavascriptErrors()
-        ->assertNoConsoleLogs();
+        ->assertNoJavaScriptErrors();
+    expect(consoleMessages($page))->toBe([]);
 });
 
 it('can view monitor history in browser', function () {
@@ -90,13 +87,11 @@ it('can view monitor history in browser', function () {
     ]);
     $monitor = Monitor::factory()->create(['user_id' => $user->id]);
 
-    $page = visit('/login')
-        ->type('email', 'test@example.com')
-        ->type('password', 'password')
-        ->click('Log in')
-        ->navigate("/monitors/{$monitor->id}");
+    actingAs($user);
 
-    $page->assertNoJavascriptErrors();
+    $page = visit("/monitors/{$monitor->id}");
+
+    $page->assertNoJavaScriptErrors();
 });
 
 it('can view edit monitor page in browser', function () {
@@ -106,15 +101,13 @@ it('can view edit monitor page in browser', function () {
     ]);
     $monitor = Monitor::factory()->create(['user_id' => $user->id]);
 
-    $page = visit('/login')
-        ->type('email', 'test@example.com')
-        ->type('password', 'password')
-        ->click('Log in')
-        ->navigate("/monitors/{$monitor->id}/edit");
+    actingAs($user);
+
+    $page = visit("/monitors/{$monitor->id}/edit");
 
     $page->assertSee($monitor->name)
-        ->assertNoJavascriptErrors()
-        ->assertNoConsoleLogs();
+        ->assertNoJavaScriptErrors();
+    expect(consoleMessages($page))->toBe([]);
 });
 
 it('can edit monitor through browser', function () {
@@ -125,14 +118,13 @@ it('can edit monitor through browser', function () {
     $monitor = Monitor::factory()->create([
         'user_id' => $user->id,
         'name' => 'Original Name',
+        'type' => 'website',
     ]);
 
-    $page = visit('/login')
-        ->type('email', 'test@example.com')
-        ->type('password', 'password')
-        ->click('Log in')
-        ->navigate("/monitors/{$monitor->id}/edit")
-        ->assertNoJavascriptErrors();
+    actingAs($user);
+
+    $page = visit("/monitors/{$monitor->id}/edit")
+        ->assertNoJavaScriptErrors();
 
     $page->type('name', 'Updated Name')
         ->click('Update Monitor')
@@ -149,14 +141,16 @@ it('can delete monitor through browser', function () {
     ]);
     $monitor = Monitor::factory()->create(['user_id' => $user->id]);
 
-    $page = visit('/login')
-        ->type('email', 'test@example.com')
-        ->type('password', 'password')
-        ->click('Log in')
-        ->navigate("/monitors/{$monitor->id}")
-        ->assertNoJavascriptErrors();
+    actingAs($user);
+
+    $page = visit("/monitors/{$monitor->id}")
+        ->assertNoJavaScriptErrors();
 
     $page->click('Delete')
+        ->assertSee('This cannot be undone.');
+    expect(Monitor::find($monitor->id))->not->toBeNull();
+
+    $page->click('Delete monitor')
         ->assertSee('Monitor deleted successfully')
         ->assertPathIs('/monitors');
 

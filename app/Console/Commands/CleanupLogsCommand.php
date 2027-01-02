@@ -98,7 +98,9 @@ class CleanupLogsCommand extends Command
         }
 
         if (! $isDryRun) {
-            $query->chunkById(self::BATCH_SIZE, fn ($logs) => $logs->each->delete());
+            do {
+                $deleted = Log::whereKey($query->clone()->limit(self::BATCH_SIZE)->pluck('id'))->delete();
+            } while ($deleted > 0);
         }
 
         return [

@@ -4,60 +4,62 @@ import InputError from '@/components/InputError.vue';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { edit, test, update } from '@/routes/monitoring';
-import { Form, Head, router, usePage } from '@inertiajs/vue3';
-import { computed, onMounted, ref } from 'vue';
+import { NativeSelect } from '@/components/ui/native-select';
+import { test, update } from '@/routes/monitoring';
+import { Head, router, useForm } from '@inertiajs/vue3';
+import { computed, ref } from 'vue';
 
 interface Props {
-    telegram_bot_token?: string;
-    telegram_chat_id?: string;
+    has_telegram_bot_token: boolean;
+    telegram_chat_id: string | null;
+    digest_hour: number;
+    timezone: string;
+    timezones: string[];
 }
 
 const props = defineProps<Props>();
-usePage();
 
-defineOptions({
-    layout: {
-        breadcrumbs: [
-            {
-                title: 'Monitoring settings',
-                href: edit(),
-            },
-        ],
-    },
+const DIGEST_HOURS = Array.from({ length: 15 }, (_, index) => index + 6);
+
+const form = useForm({
+    telegram_bot_token: '',
+    remove_telegram_bot_token: false,
+    telegram_chat_id: props.telegram_chat_id ?? '',
+    digest_hour: props.digest_hour,
+    timezone: props.timezone,
 });
 
-const botToken = ref<string>(props.telegram_bot_token || '');
-const chatId = ref<string>(props.telegram_chat_id || '');
+const isTesting = ref(false);
 
-onMounted(() => {
-    botToken.value = props.telegram_bot_token || '';
-    chatId.value = props.telegram_chat_id || '';
-});
-const isTesting = ref<boolean>(false);
+const canTest = computed(
+    () =>
+        form.telegram_chat_id.trim() !== '' &&
+        (form.telegram_bot_token.trim() !== '' ||
+            (props.has_telegram_bot_token && !form.remove_telegram_bot_token)),
+);
 
-const canTest = computed(() => {
-    return botToken.value.trim() !== '' && chatId.value.trim() !== '';
-});
+const save = (): void => {
+    form.submit(update(), {
+        preserveScroll: true,
+        onSuccess: () => {
+            form.telegram_bot_token = '';
+            form.remove_telegram_bot_token = false;
+        },
+    });
+};
 
 const sendTestMessage = (): void => {
-    if (!canTest.value || isTesting.value) {
-        return;
-    }
-
-    isTesting.value = true;
-
     router.post(
         test.url(),
         {
-            telegram_bot_token: botToken.value,
-            telegram_chat_id: chatId.value,
+            telegram_bot_token: form.telegram_bot_token,
+            telegram_chat_id: form.telegram_chat_id,
         },
         {
             preserveScroll: true,
-            onFinish: () => {
-                isTesting.value = false;
-            },
+            preserveState: true,
+            onStart: () => (isTesting.value = true),
+            onFinish: () => (isTesting.value = false),
         },
     );
 };
@@ -66,79 +68,131 @@ const sendTestMessage = (): void => {
 <template>
     <Head title="Monitoring settings" />
 
-    <div class="space-y-6">
-        <HeadingSmall
-            title="Monitoring settings"
-            description="Configure Telegram notifications for monitor alerts"
-        />
-
-        <Form
-            v-bind="update.form()"
-            class="space-y-6"
-            v-slot="{ errors, processing, recentlySuccessful }"
-        >
-            <div class="grid gap-2">
-                <Label for="telegram_bot_token">Telegram Bot Token</Label>
-                <Input
-                    id="telegram_bot_token"
-                    name="telegram_bot_token"
-                    type="password"
-                    :default-value="telegram_bot_token"
-                    v-model="botToken"
-                    placeholder="123456789:ABCdefGHIjklMNOpqrsTUVwxyz"
+    <div>
+        <form class="space-y-14" @submit.prevent="save">
+            <section>
+                <HeadingSmall
+                    title="The morning summary"
+                    description="Domains and certificates that expire soon arrive in one message at this time. Alerts about monitors going down are always sent right away."
                 />
-                <InputError class="mt-2" :message="errors.telegram_bot_token" />
-                <p class="text-sm text-muted-foreground">
-                    Create a bot using @BotFather on Telegram to get your bot
-                    token
-                </p>
-            </div>
-
-            <div class="grid gap-2">
-                <Label for="telegram_chat_id">Telegram Chat ID</Label>
-                <Input
-                    id="telegram_chat_id"
-                    name="telegram_chat_id"
-                    :default-value="telegram_chat_id"
-                    v-model="chatId"
-                    placeholder="123456789"
-                />
-                <InputError class="mt-2" :message="errors.telegram_chat_id" />
-                <p class="text-sm text-muted-foreground">
-                    Send a message to your bot and visit
-                    https://api.telegram.org/bot&lt;your_bot_token&gt;/getUpdates
-                    to find your chat ID
-                </p>
-            </div>
-
-            <div class="flex flex-col gap-4">
-                <div class="flex items-center gap-4">
-                    <Button
-                        type="button"
-                        variant="outline"
-                        :disabled="!canTest || isTesting || processing"
-                        @click="sendTestMessage"
-                    >
-                        {{ isTesting ? 'Sending...' : 'Test Message' }}
-                    </Button>
-
-                    <Transition
-                        enter-active-class="transition ease-in-out"
-                        enter-from-class="opacity-0"
-                        leave-active-class="transition ease-in-out"
-                        leave-to-class="opacity-0"
-                    >
-                        <p
-                            v-show="recentlySuccessful"
-                            class="text-sm text-neutral-600"
+                <div class="grid items-end gap-8 sm:grid-cols-2">
+                    <div class="grid gap-2">
+                        <Label for="digest_hour">Daily summary</Label>
+                        <NativeSelect
+                            id="digest_hour"
+                            v-model="form.digest_hour"
+                            name="digest_hour"
+                            class="h-28 text-[5rem] leading-none font-extrabold tracking-[-0.05em]"
                         >
-                            Saved.
-                        </p>
-                    </Transition>
-
-                    <Button :disabled="processing">Save</Button>
+                            <option
+                                v-for="hour in DIGEST_HOURS"
+                                :key="hour"
+                                :value="hour"
+                                class="text-lg tracking-normal"
+                            >
+                                {{ String(hour).padStart(2, '0') }}:00
+                            </option>
+                        </NativeSelect>
+                        <InputError :message="form.errors.digest_hour" />
+                    </div>
+                    <div class="grid gap-2">
+                        <Label for="timezone">Timezone</Label>
+                        <NativeSelect
+                            id="timezone"
+                            v-model="form.timezone"
+                            name="timezone"
+                        >
+                            <option
+                                v-for="name in timezones"
+                                :key="name"
+                                :value="name"
+                            >
+                                {{ name }}
+                            </option>
+                        </NativeSelect>
+                        <InputError :message="form.errors.timezone" />
+                    </div>
                 </div>
+            </section>
+
+            <section>
+                <HeadingSmall
+                    title="Telegram"
+                    description="Where alerts, reminders and the summary are sent."
+                />
+                <div class="space-y-8">
+                    <div class="grid gap-2">
+                        <Label for="telegram_bot_token"
+                            >Telegram Bot Token</Label
+                        >
+                        <div class="flex gap-2">
+                            <Input
+                                id="telegram_bot_token"
+                                v-model="form.telegram_bot_token"
+                                name="telegram_bot_token"
+                                type="password"
+                                autocomplete="off"
+                                :disabled="form.remove_telegram_bot_token"
+                                :placeholder="
+                                    form.remove_telegram_bot_token
+                                        ? 'Will be removed when you save'
+                                        : has_telegram_bot_token
+                                          ? 'Saved. Type a new one to replace it'
+                                          : '123456789:ABCdefGHIjklMNOpqrsTUVwxyz'
+                                "
+                            />
+                            <Button
+                                v-if="has_telegram_bot_token"
+                                type="button"
+                                variant="outline"
+                                @click="
+                                    form.remove_telegram_bot_token =
+                                        !form.remove_telegram_bot_token
+                                "
+                            >
+                                {{
+                                    form.remove_telegram_bot_token
+                                        ? 'Keep'
+                                        : 'Remove'
+                                }}
+                            </Button>
+                        </div>
+                        <InputError :message="form.errors.telegram_bot_token" />
+                        <p class="text-sm text-muted-foreground">
+                            Create a bot using @BotFather on Telegram to get
+                            your bot token
+                        </p>
+                    </div>
+
+                    <div class="grid gap-2">
+                        <Label for="telegram_chat_id">Telegram Chat ID</Label>
+                        <Input
+                            id="telegram_chat_id"
+                            v-model="form.telegram_chat_id"
+                            name="telegram_chat_id"
+                            placeholder="123456789"
+                        />
+                        <InputError :message="form.errors.telegram_chat_id" />
+                        <p class="text-sm wrap-anywhere text-muted-foreground">
+                            Send a message to your bot and visit
+                            https://api.telegram.org/bot&lt;your_bot_token&gt;/getUpdates
+                            to find your chat ID
+                        </p>
+                    </div>
+                </div>
+            </section>
+
+            <div class="flex items-center gap-4">
+                <Button :disabled="form.processing">Save</Button>
+                <Button
+                    type="button"
+                    variant="outline"
+                    :disabled="!canTest || isTesting || form.processing"
+                    @click="sendTestMessage"
+                >
+                    {{ isTesting ? 'Sending...' : 'Test Message' }}
+                </Button>
             </div>
-        </Form>
+        </form>
     </div>
 </template>

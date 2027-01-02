@@ -28,7 +28,7 @@ defineOptions({
         v-slot="{ errors, processing }"
         class="flex flex-col gap-6"
     >
-        <div class="grid gap-6">
+        <div class="grid gap-8">
             <div class="grid gap-2">
                 <Label for="name">Name</Label>
                 <Input
@@ -36,7 +36,6 @@ defineOptions({
                     type="text"
                     required
                     autofocus
-                    :tabindex="1"
                     autocomplete="name"
                     name="name"
                     placeholder="Full name"
@@ -50,7 +49,6 @@ defineOptions({
                     id="email"
                     type="email"
                     required
-                    :tabindex="2"
                     autocomplete="email"
                     name="email"
                     placeholder="email@example.com"
@@ -64,7 +62,6 @@ defineOptions({
                     id="password"
                     type="password"
                     required
-                    :tabindex="3"
                     autocomplete="new-password"
                     name="password"
                     placeholder="Password"
@@ -78,7 +75,6 @@ defineOptions({
                     id="password_confirmation"
                     type="password"
                     required
-                    :tabindex="4"
                     autocomplete="new-password"
                     name="password_confirmation"
                     placeholder="Confirm password"
@@ -88,15 +84,14 @@ defineOptions({
 
             <div class="grid gap-2">
                 <div class="flex items-start gap-3">
-                    <Checkbox id="terms" name="terms" required :tabindex="5" />
+                    <Checkbox id="terms" name="terms" required />
                     <Label for="terms" class="block leading-normal font-normal">
                         I have read the
                         <a
                             :href="`${GITHUB_REPO_URL}/blob/main/LICENSE`"
                             target="_blank"
                             rel="noopener noreferrer"
-                            class="underline underline-offset-4"
-                            :tabindex="6"
+                            class="font-semibold underline underline-offset-4 hover:decoration-2"
                             >license</a
                         >
                         and the
@@ -104,8 +99,7 @@ defineOptions({
                             :href="`${GITHUB_REPO_URL}/blob/main/DISCLAIMER.md`"
                             target="_blank"
                             rel="noopener noreferrer"
-                            class="underline underline-offset-4"
-                            :tabindex="7"
+                            class="font-semibold underline underline-offset-4 hover:decoration-2"
                             >disclaimer</a
                         >, I have checked the code, and I accept them
                     </Label>
@@ -116,7 +110,7 @@ defineOptions({
             <Button
                 type="submit"
                 class="mt-2 w-full"
-                tabindex="8"
+                size="lg"
                 :disabled="processing"
                 data-test="register-user-button"
             >
@@ -125,14 +119,9 @@ defineOptions({
             </Button>
         </div>
 
-        <div class="text-center text-sm text-muted-foreground">
+        <div class="text-muted-foreground">
             Already have an account?
-            <TextLink
-                :href="login()"
-                class="underline underline-offset-4"
-                :tabindex="9"
-                >Log in</TextLink
-            >
+            <TextLink :href="login()">Log in</TextLink>
         </div>
     </Form>
 </template>

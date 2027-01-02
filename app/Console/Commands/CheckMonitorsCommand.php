@@ -19,18 +19,16 @@ class CheckMonitorsCommand extends Command
      *
      * @var string
      */
-    protected $description = 'Check all active monitors';
+    protected $description = 'Queue a check for every active monitor that is due';
 
     /**
      * Execute the console command.
      */
     public function handle(MonitorStatusService $statusService): int
     {
-        $this->info('Checking monitors...');
+        $count = $statusService->dispatchDueChecks();
 
-        $statusService->checkAllMonitors();
-
-        $this->info('Monitors checked successfully.');
+        $this->info("Queued {$count} monitor check(s).");
 
         return Command::SUCCESS;
     }

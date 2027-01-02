@@ -1,308 +1,249 @@
 <?php
 
+use App\Jobs\CheckMonitorJob;
+use App\Jobs\SendMonitorRecoveryJob;
+use App\Models\Log;
 use App\Models\Monitor;
 use App\Models\MonitorCheck;
 use App\Models\MonitorDowntime;
-use App\Services\MonitorCheckService;
 use App\Services\MonitorStatusService;
-use App\Services\TelegramNotificationService;
+use App\Services\NextCheck;
+use Illuminate\Http\Client\Factory;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Sleep;
 
 beforeEach(function () {
+    $this->travelTo('2026-09-23 03:00');
+    Sleep::fake();
+    configureTelegram();
+
+    $this->siteStatus = 500;
+    $this->telegramStatus = 200;
+    $this->isOnline = true;
+
     Http::fake([
-        'www.google.com' => Http::response('OK', 200),
+        'site.test*' => fn () => Http::response('Body', $this->siteStatus),
+        'api.telegram.org/*' => fn () => Http::response(['ok' => true], $this->telegramStatus),
+        '*' => fn () => $this->isOnline ? Http::response('OK') : Http::failedConnection()(...func_get_args()),
     ]);
+
+    $this->monitor = Monitor::factory()->create(['type' => 'website', 'url' => 'https://site.test', 'method' => 'GET']);
+    $this->service = app(MonitorStatusService::class);
 });
 
-test('if internet is down should not check monitors', function () {
-    Http::fake(function () {
-        throw new Exception('No internet');
-    });
+/**
+ * Check the monitor until its failure is confirmed.
+ */
+function confirmFailure(): NextCheck
+{
+    $next = new NextCheck(0);
 
-    $monitor = Monitor::factory()->create(['is_active' => true]);
-    $checkService = Mockery::mock(MonitorCheckService::class);
-    $notificationService = Mockery::mock(TelegramNotificationService::class);
+    for ($check = 1; $check <= 4; $check++) {
+        $next = test()->service->check(test()->monitor, $next->failures, $next->failingSince);
+        test()->travel(3)->seconds();
+    }
 
-    $checkService->shouldReceive('checkConnectivity')
-        ->once()
-        ->andReturn(false);
+    return $next;
+}
 
-    $checkService->shouldNotReceive('checkMonitor');
-    $notificationService->shouldNotReceive('sendMonitorDownNotification');
+test('if internet is down failed checks are ignored and logged once', function () {
+    $this->isOnline = false;
 
-    $service = new MonitorStatusService($checkService, $notificationService);
-    $service->processMonitorCheck($monitor);
+    expect($this->service->check($this->monitor))->toBeNull()
+        ->and($this->service->check($this->monitor))->toBeNull()
+        ->and(MonitorCheck::count())->toBe(0)
+        ->and(MonitorDowntime::count())->toBe(0)
+        ->and(Log::where('message', 'like', '%offline%')->count())->toBe(1);
+});
+
+test('if monitor is up connectivity is not even checked', function () {
+    $this->siteStatus = 200;
+
+    expect($this->service->check($this->monitor))->toBeNull()
+        ->and(MonitorCheck::sole()->status)->toBe('up')
+        ->and(telegramMessages())->toBeEmpty();
+
+    Http::assertSentCount(1);
+});
+
+test('if monitor is down should check again after 3 seconds', function () {
+    $next = $this->service->check($this->monitor);
+
+    expect($next->delay)->toBe(3)
+        ->and($next->failures)->toBe(1)
+        ->and(MonitorDowntime::count())->toBe(0);
+
+    $this->siteStatus = 200;
+
+    expect($this->service->check($this->monitor, $next->failures, $next->failingSince))->toBeNull()
+        ->and(telegramMessages())->toBeEmpty();
+});
+
+test('if monitor is down should send notification, at any hour', function () {
+    confirmFailure();
+
+    $downtime = MonitorDowntime::sole();
+
+    expect($downtime->started_at->toDateTimeString())->toBe('2026-09-23 03:00:00')
+        ->and($downtime->last_notification_at)->not->toBeNull()
+        ->and(telegramMessages())->toBe(['⚠️ The website https://site.test appears to be down.']);
+});
+
+test('if monitor is down and already notified should not send notification again', function () {
+    confirmFailure();
+    $this->travel(9)->minutes();
+    $this->service->check($this->monitor);
+
+    expect(telegramMessages())->toHaveCount(1);
+});
+
+test('if monitor is down and passed 10 minutes should send notification again', function () {
+    confirmFailure();
+    $this->travel(11)->minutes();
+    $this->service->check($this->monitor);
+
+    expect(telegramMessages())->toHaveCount(2)
+        ->and(telegramMessages()[1])->toContain('is still down');
+});
+
+test('an alert Telegram refused is sent again a minute later', function () {
+    $this->telegramStatus = 400;
+    confirmFailure();
+    expect(MonitorDowntime::sole()->last_notification_at)->toBeNull();
+
+    $this->telegramStatus = 200;
+    $this->travel(61)->seconds();
+    $this->service->check($this->monitor);
+
+    expect(telegramMessages())->toHaveCount(2)
+        ->and(telegramMessages()[1])->toContain('appears to be down')
+        ->and(MonitorDowntime::sole()->last_notification_at)->not->toBeNull();
+});
+
+test('if monitor comes back up should send notification once', function () {
+    confirmFailure();
+    $this->siteStatus = 200;
+
+    $this->service->check($this->monitor);
+    $this->service->check($this->monitor);
+
+    expect(MonitorDowntime::sole()->ended_at)->not->toBeNull()
+        ->and(telegramMessages())->toHaveCount(2)
+        ->and(telegramMessages()[1])->toContain('is back up');
+});
+
+test('a recovery message that fails is queued', function () {
+    Queue::fake();
+    confirmFailure();
+    $this->siteStatus = 200;
+    $this->telegramStatus = 400;
+
+    $this->service->check($this->monitor);
+
+    Queue::assertPushed(SendMonitorRecoveryJob::class, fn ($job) => $job->downtime->is(MonitorDowntime::sole()));
+});
+
+test('a monitor that stays down is checked less often', function () {
+    expect(confirmFailure()->delay)->toBe(5);
+
+    $this->travel(10)->minutes();
+    expect($this->service->check($this->monitor)->delay)->toBe(15);
+
+    $this->travel(2)->hours();
+    expect($this->service->check($this->monitor)->delay)->toBe(45);
+});
+
+test('monitors:check queues one job for every due monitor', function () {
+    Queue::fake();
+    $recent = Monitor::factory()->create(['check_interval' => 300]);
+    MonitorCheck::factory()->up()->create(['monitor_id' => $recent->id, 'checked_at' => now()->subMinutes(2)]);
+    $due = Monitor::factory()->create(['check_interval' => 300]);
+    MonitorCheck::factory()->up()->create(['monitor_id' => $due->id, 'checked_at' => now()->subSeconds(295)]);
+    Monitor::factory()->create(['is_active' => false]);
+
+    $this->artisan('monitors:check')->assertSuccessful();
+    $this->artisan('monitors:check')->assertSuccessful();
+
+    expect(Queue::pushed(CheckMonitorJob::class)->pluck('monitorId')->all())->toBe([$this->monitor->id, $due->id]);
+});
+
+test('the job schedules its own next check while the monitor is down', function () {
+    config(['queue.default' => 'database']);
+
+    app()->call([new CheckMonitorJob($this->monitor->id), 'handle']);
+    CheckMonitorJob::dispatch($this->monitor->id);
+
+    $this->assertDatabaseCount('jobs', 1);
+    $this->assertDatabaseHas('jobs', ['available_at' => now()->addSeconds(3)->timestamp]);
+});
+
+test('on the sync queue a failure is confirmed at once and then left to the scheduler', function () {
+    CheckMonitorJob::dispatchSync($this->monitor->id);
+
+    expect(MonitorCheck::count())->toBe(4)
+        ->and(MonitorDowntime::count())->toBe(1)
+        ->and(telegramMessages())->toHaveCount(1);
+});
+
+test('the job ignores monitors that were deleted or paused', function () {
+    $this->monitor->update(['is_active' => false]);
+
+    CheckMonitorJob::dispatchSync($this->monitor->id);
+    CheckMonitorJob::dispatchSync(999);
 
     expect(MonitorCheck::count())->toBe(0);
 });
 
-test('if monitor is up should go next without anything else', function () {
-    $monitor = Monitor::factory()->create(['is_active' => true]);
-    $checkService = Mockery::mock(MonitorCheckService::class);
-    $notificationService = Mockery::mock(TelegramNotificationService::class);
+test('a monitor is due shortly before its interval has passed, or every minute', function (int $interval, int $secondsAgo, int $queued) {
+    Queue::fake();
+    $this->monitor->update(['check_interval' => $interval]);
+    MonitorCheck::factory()->up()->create(['monitor_id' => $this->monitor->id, 'checked_at' => now()->subSeconds($secondsAgo)]);
 
-    $checkService->shouldReceive('checkConnectivity')
-        ->once()
-        ->andReturn(true);
+    expect($this->service->dispatchDueChecks())->toBe($queued);
+    Queue::assertPushed(CheckMonitorJob::class, $queued);
+})->with([
+    'every minute' => [60, 1, 1],
+    'a little over a minute' => [61, 40, 0],
+    'too early' => [300, 289, 0],
+    'within the tolerance' => [300, 290, 1],
+]);
 
-    $checkResult = [
-        'status' => 'up',
-        'response_time' => 150,
-        'status_code' => 200,
-        'response_body' => 'OK',
-        'error_message' => null,
-        'content_valid' => null,
-    ];
+test('the longer a monitor is down, the less often it is checked', function (int $secondsDown, int $delay) {
+    MonitorDowntime::factory()->create(['monitor_id' => $this->monitor->id, 'started_at' => now()->subSeconds($secondsDown)]);
 
-    $checkService->shouldReceive('checkMonitor')
-        ->once()
-        ->with($monitor)
-        ->andReturn($checkResult);
+    expect($this->service->check($this->monitor)->delay)->toBe($delay);
+})->with([[299, 5], [300, 15], [3599, 15], [3600, 45]]);
 
-    $mockCheck = MonitorCheck::factory()->make(['monitor_id' => $monitor->id]);
-    $checkService->shouldReceive('createCheck')
-        ->once()
-        ->andReturn($mockCheck);
+test('the start and the end of a downtime are logged', function () {
+    confirmFailure();
+    $this->siteStatus = 200;
+    $this->travelTo('2026-09-23 03:10');
+    $this->service->check($this->monitor);
 
-    $notificationService->shouldNotReceive('sendMonitorDownNotification');
-    $notificationService->shouldNotReceive('sendMonitorRecoveryNotification');
+    $logged = fn (string $message) => Log::where('message', $message)->sole()->only(['level', 'category', 'context']);
+    $monitor = ['monitor_id' => $this->monitor->id, 'monitor_name' => $this->monitor->name];
 
-    $service = new MonitorStatusService($checkService, $notificationService);
-    $service->processMonitorCheck($monitor);
-
-    expect(MonitorDowntime::where('monitor_id', $monitor->id)->whereNull('ended_at')->exists())->toBeFalse();
+    expect($logged('Monitor downtime started'))->toEqual(['level' => 'error', 'category' => 'monitor', 'context' => [...$monitor, 'started_at' => '2026-09-23T03:00:00+00:00', 'error' => MonitorCheck::where('status', 'down')->first()->error_message]])
+        ->and($logged('Monitor recovered'))->toEqual(['level' => 'info', 'category' => 'monitor', 'context' => [...$monitor, 'duration_seconds' => 600]]);
 });
 
-test('if monitor is down should check again after 3 seconds', function () {
-    $monitor = Monitor::factory()->create(['is_active' => true]);
-    $checkService = Mockery::mock(MonitorCheckService::class);
-    $notificationService = Mockery::mock(TelegramNotificationService::class);
+test('a monitor that is paused while it is checked does not go down', function () {
+    Http::swap(app(Factory::class));
+    Http::fake(function () {
+        $this->monitor->newQuery()->whereKey($this->monitor->id)->update(['is_active' => false]);
 
-    $checkService->shouldReceive('checkConnectivity')
-        ->once()
-        ->andReturn(true);
+        return Http::response('Body', 500);
+    });
 
-    $checkResultDown = [
-        'status' => 'down',
-        'response_time' => null,
-        'status_code' => null,
-        'response_body' => null,
-        'error_message' => 'Connection failed',
-        'content_valid' => null,
-    ];
-
-    $checkResultUp = [
-        'status' => 'up',
-        'response_time' => 150,
-        'status_code' => 200,
-        'response_body' => 'OK',
-        'error_message' => null,
-        'content_valid' => null,
-    ];
-
-    // 1 initial check + retry that succeeds (non-200 gets 3 retries, but we succeed on first retry)
-    $checkService->shouldReceive('checkMonitor')
-        ->twice()
-        ->with($monitor)
-        ->andReturn($checkResultDown, $checkResultUp);
-
-    $mockCheck1 = MonitorCheck::factory()->make(['monitor_id' => $monitor->id, 'status' => 'down']);
-    $mockCheck2 = MonitorCheck::factory()->make(['monitor_id' => $monitor->id, 'status' => 'up']);
-    $checkService->shouldReceive('createCheck')
-        ->twice()
-        ->andReturn($mockCheck1, $mockCheck2);
-
-    $notificationService->shouldNotReceive('sendMonitorDownNotification');
-
-    $startTime = microtime(true);
-    $service = new MonitorStatusService($checkService, $notificationService);
-    $service->processMonitorCheck($monitor);
-    $endTime = microtime(true);
-
-    $duration = $endTime - $startTime;
-    expect($duration)->toBeGreaterThan(3);
+    expect($this->service->check($this->monitor, 3, now()))->toBeNull()
+        ->and(MonitorCheck::count())->toBe(0)
+        ->and(MonitorDowntime::count())->toBe(0);
 });
 
-test('if monitor is down should send notification', function () {
-    $monitor = Monitor::factory()->create(['is_active' => true]);
-    $checkService = Mockery::mock(MonitorCheckService::class);
-    $notificationService = Mockery::mock(TelegramNotificationService::class);
+test('the job may run longer than the slowest check but not longer than retry_after', function () {
+    $timeout = (new CheckMonitorJob(1))->timeout;
 
-    $checkService->shouldReceive('checkConnectivity')
-        ->once()
-        ->andReturn(true);
-
-    $checkResult = [
-        'status' => 'down',
-        'response_time' => null,
-        'status_code' => null,
-        'response_body' => null,
-        'error_message' => 'Connection failed',
-        'content_valid' => null,
-    ];
-
-    // 1 initial check + 3 retries (non-200 gets 3 retries)
-    $checkService->shouldReceive('checkMonitor')
-        ->times(4)
-        ->with($monitor)
-        ->andReturn($checkResult);
-
-    $mockCheck = MonitorCheck::factory()->make(['monitor_id' => $monitor->id, 'status' => 'down']);
-    $checkService->shouldReceive('createCheck')
-        ->times(4)
-        ->andReturn($mockCheck);
-
-    $notificationService->shouldReceive('sendMonitorDownNotification')
-        ->once()
-        ->with($monitor)
-        ->andReturn(true);
-
-    $service = new MonitorStatusService($checkService, $notificationService);
-    $service->processMonitorCheck($monitor);
-
-    expect(MonitorDowntime::where('monitor_id', $monitor->id)->whereNull('ended_at')->exists())->toBeTrue();
-});
-
-test('if monitor is down and already notified should not send notification again', function () {
-    $monitor = Monitor::factory()->create(['is_active' => true]);
-    MonitorDowntime::factory()->create([
-        'monitor_id' => $monitor->id,
-        'started_at' => now()->subMinutes(5),
-        'last_notification_at' => now()->subMinutes(1),
-    ]);
-
-    $checkService = Mockery::mock(MonitorCheckService::class);
-    $notificationService = Mockery::mock(TelegramNotificationService::class);
-
-    $checkService->shouldReceive('checkConnectivity')
-        ->once()
-        ->andReturn(true);
-
-    $checkResult = [
-        'status' => 'down',
-        'response_time' => null,
-        'status_code' => null,
-        'response_body' => null,
-        'error_message' => 'Connection failed',
-        'content_valid' => null,
-    ];
-
-    // 1 initial check + 3 retries (non-200 gets 3 retries)
-    $checkService->shouldReceive('checkMonitor')
-        ->times(4)
-        ->with($monitor)
-        ->andReturn($checkResult);
-
-    $mockCheck = MonitorCheck::factory()->make(['monitor_id' => $monitor->id, 'status' => 'down']);
-    $checkService->shouldReceive('createCheck')
-        ->times(4)
-        ->andReturn($mockCheck);
-
-    $notificationService->shouldNotReceive('sendMonitorDownNotification');
-
-    $service = new MonitorStatusService($checkService, $notificationService);
-    $service->processMonitorCheck($monitor);
-});
-
-test('if monitor is down and passed 10 minutes should send notification again', function () {
-    $monitor = Monitor::factory()->create(['is_active' => true]);
-    $downtime = MonitorDowntime::factory()->create([
-        'monitor_id' => $monitor->id,
-        'started_at' => now()->subMinutes(15),
-        'last_notification_at' => now()->subMinutes(11),
-    ]);
-
-    $checkService = Mockery::mock(MonitorCheckService::class);
-    $notificationService = Mockery::mock(TelegramNotificationService::class);
-
-    $checkService->shouldReceive('checkConnectivity')
-        ->once()
-        ->andReturn(true);
-
-    $checkResult = [
-        'status' => 'down',
-        'response_time' => null,
-        'status_code' => null,
-        'response_body' => null,
-        'error_message' => 'Connection failed',
-        'content_valid' => null,
-    ];
-
-    // 1 initial check + 3 retries (non-200 gets 3 retries)
-    $checkService->shouldReceive('checkMonitor')
-        ->times(4)
-        ->with($monitor)
-        ->andReturn($checkResult);
-
-    $mockCheck = MonitorCheck::factory()->make(['monitor_id' => $monitor->id, 'status' => 'down']);
-    $checkService->shouldReceive('createCheck')
-        ->times(4)
-        ->andReturn($mockCheck);
-
-    $notificationService->shouldReceive('sendMonitorStillDownNotification')
-        ->once()
-        ->with(Mockery::on(function ($m) use ($monitor) {
-            return $m instanceof Monitor && $m->id === $monitor->id;
-        }), Mockery::on(function ($dt) use ($downtime) {
-            return $dt instanceof MonitorDowntime && $dt->id === $downtime->id;
-        }))
-        ->andReturn(true);
-
-    $service = new MonitorStatusService($checkService, $notificationService);
-    $service->processMonitorCheck($monitor);
-
-    // The key verification is that sendMonitorStillDownNotification was called
-    // This means the service correctly detected that 10+ minutes passed and sent notification
-    // We refresh to verify the database was updated
-    $downtime->refresh();
-
-    // The mock should verify the notification was sent, and the service should have updated
-    // last_notification_at. Since we can't reliably test the exact timestamp (due to timing),
-    // we verify the notification service was called, which is the main behavior we're testing.
-    expect($downtime->last_notification_at)->not->toBeNull();
-});
-
-test('if monitor comes back up should send notification', function () {
-    $monitor = Monitor::factory()->create(['is_active' => true]);
-    $downtime = MonitorDowntime::factory()->create([
-        'monitor_id' => $monitor->id,
-        'started_at' => now()->subMinutes(5),
-        'last_notification_at' => now()->subMinutes(1),
-    ]);
-
-    $checkService = Mockery::mock(MonitorCheckService::class);
-    $notificationService = Mockery::mock(TelegramNotificationService::class);
-
-    $checkService->shouldReceive('checkConnectivity')
-        ->once()
-        ->andReturn(true);
-
-    $checkResult = [
-        'status' => 'up',
-        'response_time' => 150,
-        'status_code' => 200,
-        'response_body' => 'OK',
-        'error_message' => null,
-        'content_valid' => null,
-    ];
-
-    $checkService->shouldReceive('checkMonitor')
-        ->once()
-        ->with($monitor)
-        ->andReturn($checkResult);
-
-    $mockCheck = MonitorCheck::factory()->make(['monitor_id' => $monitor->id, 'status' => 'up']);
-    $checkService->shouldReceive('createCheck')
-        ->once()
-        ->andReturn($mockCheck);
-
-    $notificationService->shouldReceive('sendMonitorRecoveryNotification')
-        ->once()
-        ->with($monitor, Mockery::type(MonitorDowntime::class))
-        ->andReturn(true);
-
-    $service = new MonitorStatusService($checkService, $notificationService);
-    $service->processMonitorCheck($monitor);
-
-    expect($downtime->fresh()->ended_at)->not->toBeNull();
+    expect($timeout)->toBeGreaterThan(30 + 45 + 5 + 35)
+        ->and(config('queue.connections.database.retry_after'))->toBeGreaterThan($timeout);
 });

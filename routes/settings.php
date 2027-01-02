@@ -28,10 +28,13 @@ Route::middleware('auth')->group(function () {
 
     Route::get('settings/two-factor', [TwoFactorAuthenticationController::class, 'show'])
         ->name('two-factor.show');
+});
 
+Route::middleware(['auth', 'verified', 'can:administrate'])->group(function () {
     Route::get('settings/monitoring', [MonitoringController::class, 'edit'])->name('monitoring.edit');
     Route::patch('settings/monitoring', [MonitoringController::class, 'update'])->name('monitoring.update');
-    Route::post('settings/monitoring/test', [MonitoringController::class, 'test'])->name('monitoring.test');
+    Route::patch('settings/monitoring/timezone', [MonitoringController::class, 'detectTimezone'])->name('monitoring.timezone');
+    Route::post('settings/monitoring/test', [MonitoringController::class, 'test'])->middleware('throttle:10,1')->name('monitoring.test');
 
     Route::get('settings/registration', [RegistrationController::class, 'edit'])->name('registration.edit');
     Route::patch('settings/registration', [RegistrationController::class, 'update'])->name('registration.update');

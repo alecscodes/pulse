@@ -7,10 +7,10 @@ use App\Actions\Fortify\ResetUserPassword;
 use App\Models\Setting;
 use App\Services\IpBanService;
 use Illuminate\Auth\Events\Failed;
+use Illuminate\Auth\Events\Login;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Event;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
@@ -108,16 +108,11 @@ class FortifyServiceProvider extends ServiceProvider
     private function configureSecurity(): void
     {
         Event::listen(Failed::class, function () {
-            $ipBanService = app(IpBanService::class);
-            $banned = $ipBanService->recordFailedLogin(request());
+            abort_if(app(IpBanService::class)->recordFailedLogin(request()), 403, 'Access denied');
+        });
 
-            if ($banned) {
-                Log::channel('database')->alert('Login blocked due to IP ban', [
-                    'category' => 'security',
-                    'email' => request()->input('email'),
-                ]);
-                abort(403, 'Access denied');
-            }
+        Event::listen(Login::class, function () {
+            app(IpBanService::class)->clearFailedLogins(request());
         });
     }
 }

@@ -1,10 +1,12 @@
 <?php
 
+use App\Models\Log;
 use App\Models\Monitor;
 use App\Models\MonitorDowntime;
 use App\Models\Setting;
 use App\Services\TelegramNotificationService;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Sleep;
 
 test('sendNotification sends message to Telegram when configured', function () {
     Http::fake([
@@ -50,7 +52,7 @@ test('sendMonitorDownNotification sends correct message', function () {
 
     $service = new TelegramNotificationService;
 
-    expect($service->sendMonitorDownNotification($monitor))->toBeTrue();
+    expect($service->sendMonitorDownNotification($monitor, MonitorDowntime::factory()->create(['monitor_id' => $monitor->id])))->toBeTrue();
 
     Http::assertSent(function ($request) {
         $text = $request->data()['text'];
@@ -75,7 +77,7 @@ test('sendMonitorDownNotification uses IP in message when monitor type is ip', f
 
     $service = new TelegramNotificationService;
 
-    expect($service->sendMonitorDownNotification($monitor))->toBeTrue();
+    expect($service->sendMonitorDownNotification($monitor, MonitorDowntime::factory()->create(['monitor_id' => $monitor->id])))->toBeTrue();
 
     Http::assertSent(function ($request) {
         return $request->data()['text'] === '⚠️ The IP 192.168.1.1 appears to be down.';
@@ -216,4 +218,45 @@ test('sendMonitorStillDownNotification sends correct message', function () {
         return str_contains($text, '⚠️ The website https://example.com is still down.')
             && str_contains($text, '⏰ It has been down for approximately');
     });
+});
+
+test('names and addresses are escaped so Telegram accepts the message', function () {
+    Http::fake(['api.telegram.org/*' => Http::response(['ok' => true])]);
+    configureTelegram();
+    $monitor = Monitor::factory()->create(['type' => 'website', 'url' => 'https://example.com/?a=1&b=<prod>']);
+
+    app(TelegramNotificationService::class)->sendMonitorDownNotification($monitor, MonitorDowntime::factory()->create(['monitor_id' => $monitor->id]));
+
+    expect(telegramMessages())->toBe(['⚠️ The website https://example.com/?a=1&amp;b=&lt;prod&gt; appears to be down.']);
+});
+
+test('a temporary Telegram error is retried', function (Closure $firstAnswer) {
+    Sleep::fake();
+    Http::fake(['api.telegram.org/*' => Http::sequence()->pushResponse($firstAnswer())->push(['ok' => true])]);
+    configureTelegram();
+
+    expect(app(TelegramNotificationService::class)->sendNotification('Test'))->toBeTrue();
+})->with([
+    'server error' => [fn () => Http::response('', 502)],
+    'rate limit' => [fn () => Http::response(['description' => 'Too Many Requests'], 429)],
+]);
+
+test('a refused message is logged and not retried', function () {
+    Http::fake(['api.telegram.org/*' => Http::response(['description' => 'Bad Request: chat not found'], 400)]);
+    configureTelegram();
+
+    expect(app(TelegramNotificationService::class)->sendNotification('Test'))->toBeFalse();
+
+    Http::assertSentCount(1);
+    expect(Log::where('message', 'Telegram notification failed')->sole()->context['error'])->toBe('Bad Request: chat not found');
+});
+
+test('a connection failure is logged without the bot token', function () {
+    Sleep::fake();
+    Http::fake(['api.telegram.org/*' => Http::failedConnection()]);
+    configureTelegram();
+
+    expect(app(TelegramNotificationService::class)->sendNotification('Test'))->toBeFalse();
+
+    expect(json_encode(Log::all()))->toContain('Could not connect to Telegram')->not->toContain('test-token');
 });

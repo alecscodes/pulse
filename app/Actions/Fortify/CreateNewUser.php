@@ -40,14 +40,16 @@ class CreateNewUser implements CreatesNewUsers
             'terms' => ['accepted'],
         ])->validate();
 
-        // Check if this is the first user before creating
+        // The first user becomes the administrator
         $isFirstUser = User::count() === 0;
 
-        $user = User::create([
+        $user = new User([
             'name' => $input['name'],
             'email' => $input['email'],
             'password' => $input['password'],
         ]);
+        $user->is_admin = $isFirstUser;
+        $user->save();
 
         // Automatically disable registration after first user is created
         if ($isFirstUser) {

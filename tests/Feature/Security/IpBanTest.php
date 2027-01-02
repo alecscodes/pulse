@@ -65,17 +65,71 @@ test('service bans IP after 2 failed login attempts', function () {
     expect(DB::table('banned_ips')->where('ip', '203.0.113.100')->exists())->toBeTrue();
 });
 
-test('service detects real client IP from Cloudflare', function () {
-    $request = Request::create('/test', 'GET');
-    $request->server->set('HTTP_CF_CONNECTING_IP', '203.0.113.1');
-    $request->server->set('HTTP_CF_RAY', 'test-ray-id');
-    $request->headers->set('X-Forwarded-For', '198.51.100.1, 198.51.100.2');
+test('headers sent by the visitor cannot ban someone else', function (string $header) {
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.70'])
+        ->withHeader($header, '198.51.100.1')
+        ->get('/wp-admin')
+        ->assertForbidden();
 
-    $service = app(IpBanService::class);
-    $service->ban($request, 'Test ban');
+    expect(DB::table('banned_ips')->pluck('ip')->all())->toBe(['203.0.113.70']);
+})->with(['X-Real-IP', 'X-Forwarded-For', 'CF-Connecting-IP']);
 
-    expect(DB::table('banned_ips')->where('ip', '203.0.113.1')->exists())->toBeTrue();
-    expect(DB::table('banned_ips')->where('ip', '198.51.100.1')->exists())->toBeFalse();
+test('the visitor behind the reverse proxy is banned, not the proxy', function () {
+    $this->withServerVariables(['REMOTE_ADDR' => '172.18.0.2'])
+        ->withHeader('X-Forwarded-For', '198.51.100.1')
+        ->get('/wp-admin')
+        ->assertForbidden();
+
+    expect(DB::table('banned_ips')->pluck('ip')->all())->toBe(['198.51.100.1']);
+});
+
+test('addresses on the local network are never banned', function () {
+    $this->withServerVariables(['REMOTE_ADDR' => '192.168.1.20'])->get('/wp-admin')->assertNotFound();
+
+    expect(DB::table('banned_ips')->count())->toBe(0);
+});
+
+test('only addresses that scanners ask for lead to a ban', function (string $path, bool $isBanned) {
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.71'])->get($path);
+
+    expect(DB::table('banned_ips')->exists())->toBe($isBanned);
+})->with([
+    ['/.env', true],
+    ['/.git/config', true],
+    ['/wp-login.php', true],
+    ['/backup.sql', true],
+    ['/.well-known/security.txt', false],
+    ['/monitor', false],
+    ['/192.168.1.1', false],
+    ['/apple-touch-icon.png', false],
+]);
+
+test('a logged in user is never banned for a missing page', function () {
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.72'])->actingAs(User::factory()->create());
+
+    $this->get('/monitors/999')->assertNotFound();
+    $this->get('/wp-admin')->assertNotFound();
+
+    expect(DB::table('banned_ips')->count())->toBe(0);
+});
+
+test('a successful login forgets earlier failed attempts', function () {
+    $user = User::factory()->withoutTwoFactor()->create();
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.73']);
+    $attempt = fn (string $password) => $this->post(route('login.store'), ['email' => $user->email, 'password' => $password]);
+
+    $attempt('wrong-password');
+    $attempt('password');
+    $this->post(route('logout'));
+    $attempt('wrong-password');
+
+    expect(DB::table('banned_ips')->count())->toBe(0);
+});
+
+test('a long address fits in the ban reason', function () {
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.74'])->get('/wp-admin/'.str_repeat('a', 400))->assertForbidden();
+
+    expect(mb_strlen(DB::table('banned_ips')->value('reason')))->toBeLessThanOrEqual(255);
 });
 
 test('failed login event triggers IP ban after 2 attempts and returns 403', function () {
@@ -138,9 +192,8 @@ test('banned IPs cannot access any routes', function () {
 
 test('service bans real client IP from request', function () {
     $request = Request::create('/test', 'GET');
-    $request->server->set('HTTP_CF_CONNECTING_IP', '203.0.113.1');
-    $request->server->set('HTTP_CF_RAY', 'test-ray-id');
-    $request->headers->set('X-Forwarded-For', '198.51.100.1, 203.0.113.1');
+    $request->server->set('REMOTE_ADDR', '203.0.113.1');
+    $request->headers->set('X-Forwarded-For', '198.51.100.1');
 
     $service = app(IpBanService::class);
     $service->ban($request, 'Test ban');

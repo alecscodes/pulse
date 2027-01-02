@@ -9,95 +9,65 @@ use App\Models\Monitor;
 use App\Models\User;
 use App\Support\FlashToast;
 use Illuminate\Http\RedirectResponse;
-use Illuminate\Support\Carbon;
 use Inertia\Inertia;
 use Inertia\Response;
 
 class LogController extends Controller
 {
+    /**
+     * Show the logs that match the filters.
+     */
     public function index(SearchLogsRequest $request): Response
     {
-        $query = Log::query()->latest()
-            ->when($request->filled('category'), fn ($q) => $q->byCategory($request->input('category')))
-            ->when($request->filled('level'), fn ($q) => $q->byLevel($request->input('level')))
-            ->when($request->filled('user_id'), fn ($q) => $q->byUser($request->input('user_id')))
-            ->when($request->filled('monitor_id'), fn ($q) => $q->byMonitor($request->input('monitor_id')))
-            ->when($request->filled('date_from'), fn ($q) => $q->where('created_at', '>=', Carbon::parse($request->input('date_from'))))
-            ->when($request->filled('date_to'), fn ($q) => $q->where('created_at', '<=', Carbon::parse($request->input('date_to'))))
-            ->when($request->filled('search'), fn ($q) => $q->search(
-                $request->input('search'),
-                $request->boolean('use_regex')
-            ));
-
-        $logs = $query->with('user:id,name,email')
-            ->paginate($request->input('per_page', 50))
-            ->through(fn (Log $log) => [
-                'id' => $log->id,
-                'level' => $log->level,
-                'category' => $log->category,
-                'message' => $log->message,
-                'context' => $log->context,
-                'user' => $log->user?->only(['id', 'name', 'email']),
-                'ip_address' => $log->ip_address,
-                'user_agent' => $log->user_agent,
-                'created_at' => $log->created_at->toIso8601String(),
-            ]);
+        $filters = $request->filters();
 
         return Inertia::render('Logs/Index', [
-            'logs' => $logs,
-            'categories' => Log::distinct()->pluck('category')->sort()->values(),
-            'monitors' => Monitor::orderBy('name')->get()->map(fn (Monitor $monitor) => [
-                'id' => $monitor->id,
-                'name' => $monitor->name,
-            ]),
-            'users' => User::whereIn('id', Log::distinct()->whereNotNull('user_id')->pluck('user_id'))
+            'logs' => fn () => Log::query()
+                ->filter($filters)
+                ->with('user:id,name,email')
+                ->latest()
+                ->latest('id')
+                ->paginate($request->integer('per_page', 50))
+                ->withQueryString()
+                ->through(fn (Log $log) => [
+                    'id' => $log->id,
+                    'level' => $log->level,
+                    'category' => $log->category,
+                    'message' => $log->message,
+                    'context' => $log->context,
+                    'user' => $log->user?->only(['id', 'name', 'email']),
+                    'ip_address' => $log->ip_address,
+                    'user_agent' => $log->user_agent,
+                    'created_at' => $log->created_at->toIso8601String(),
+                ])
+                ->toArray(),
+            'categories' => fn () => Log::distinct()->orderBy('category')->pluck('category'),
+            'monitors' => fn () => Monitor::orderBy('name')->get(['id', 'name']),
+            'users' => fn () => User::whereIn('id', Log::distinct()->whereNotNull('user_id')->select('user_id'))
                 ->orderBy('name')
-                ->get()
-                ->map(fn (User $user) => [
-                    'id' => $user->id,
-                    'name' => $user->name,
-                    'email' => $user->email,
-                ]),
+                ->get(['id', 'name', 'email']),
             'levels' => LogLevel::values(),
-            'filters' => array_filter([
-                'search' => $request->input('search'),
-                'category' => $request->input('category'),
-                'level' => $request->input('level'),
-                'user_id' => $request->filled('user_id') ? (int) $request->input('user_id') : null,
-                'monitor_id' => $request->filled('monitor_id') ? (int) $request->input('monitor_id') : null,
-                'date_from' => $request->input('date_from'),
-                'date_to' => $request->input('date_to'),
-            ], fn ($value) => $value !== null && $value !== ''),
+            'filters' => [
+                ...$filters,
+                ...array_map(intval(...), array_intersect_key($filters, ['user_id' => true, 'monitor_id' => true])),
+            ],
         ]);
     }
 
+    /**
+     * Delete the logs that match the filters.
+     */
     public function destroy(SearchLogsRequest $request): RedirectResponse
     {
-        $query = Log::query()
-            ->when($request->filled('category'), fn ($q) => $q->byCategory($request->input('category')))
-            ->when($request->filled('level'), fn ($q) => $q->byLevel($request->input('level')))
-            ->when($request->filled('user_id'), fn ($q) => $q->byUser($request->input('user_id')))
-            ->when($request->filled('monitor_id'), fn ($q) => $q->byMonitor($request->input('monitor_id')))
-            ->when($request->filled('date_from'), fn ($q) => $q->where('created_at', '>=', Carbon::parse($request->input('date_from'))))
-            ->when($request->filled('date_to'), fn ($q) => $q->where('created_at', '<=', Carbon::parse($request->input('date_to'))))
-            ->when($request->filled('search'), fn ($q) => $q->search(
-                $request->input('search'),
-                $request->boolean('use_regex')
-            ));
-
-        $count = $query->count();
-        $query->delete();
+        $filters = $request->filters();
+        $count = Log::query()->filter($filters)->delete();
 
         $this->log('warning', 'system', 'Logs deleted', [
             'deleted_count' => $count,
-            'filters_applied' => array_filter($request->only(['category', 'level', 'user_id', 'monitor_id', 'date_from', 'date_to', 'search'])),
+            'filters_applied' => $filters,
         ]);
 
-        $message = $count === 1
-            ? '1 log deleted successfully.'
-            : "{$count} logs deleted successfully.";
-
-        FlashToast::success($message);
+        FlashToast::success($count === 1 ? '1 log deleted successfully.' : "{$count} logs deleted successfully.");
 
         return redirect()->route('logs.index');
     }

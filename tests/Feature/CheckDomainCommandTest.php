@@ -1,161 +1,88 @@
 <?php
 
+use App\Enums\DomainStatus;
 use App\Models\Monitor;
-use App\Services\DomainExpirationService;
-use App\Services\TelegramNotificationService;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Http;
+
+beforeEach(fn () => fakeWhois());
 
 test('domain:check command checks all active monitors', function () {
-    $monitor1 = Monitor::factory()->create([
-        'url' => 'https://example.com',
-        'is_active' => true,
+    fakeRdap([
+        'example.com' => rdapAnswer(now()->addDays(365)->toIso8601ZuluString()),
+        'test.com' => rdapAnswer(now()->addDays(200)->toIso8601ZuluString()),
     ]);
 
-    $monitor2 = Monitor::factory()->create([
-        'url' => 'https://test.com',
-        'is_active' => true,
-    ]);
+    $example = Monitor::factory()->create(['type' => 'website', 'url' => 'https://example.com']);
+    $test = Monitor::factory()->create(['type' => 'website', 'url' => 'https://test.com']);
+    $inactive = Monitor::factory()->create(['type' => 'website', 'url' => 'https://inactive.com', 'is_active' => false]);
 
-    $inactiveMonitor = Monitor::factory()->create([
-        'url' => 'https://inactive.com',
-        'is_active' => false,
-    ]);
+    $this->artisan('domain:check')->expectsOutputToContain('example.com')->assertSuccessful();
 
-    $domainService = Mockery::mock(DomainExpirationService::class);
-    $notificationService = Mockery::mock(TelegramNotificationService::class);
-
-    $domainService->shouldReceive('getDomainExpiration')
-        ->twice()
-        ->andReturn([
-            'expires_at' => now()->addYear(),
-            'days_until_expiration' => 365,
-            'error_message' => null,
-        ]);
-
-    $domainService->shouldReceive('isExpiringSoon')
-        ->twice()
-        ->with(365)
-        ->andReturn(false);
-
-    app()->instance(DomainExpirationService::class, $domainService);
-    app()->instance(TelegramNotificationService::class, $notificationService);
-
-    Artisan::call('domain:check');
-
-    expect(Artisan::output())->toContain('Checked');
-
-    $monitor1->refresh();
-    $monitor2->refresh();
-
-    expect($monitor1->domain_expires_at)->not->toBeNull();
-    expect($monitor1->domain_days_until_expiration)->toBe(365);
-    expect($monitor1->domain_last_checked_at)->not->toBeNull();
+    expect($example->refresh()->domain_days_until_expiration)->toBe(365)
+        ->and($example->domain_last_checked_at)->not->toBeNull()
+        ->and($test->refresh()->domain_days_until_expiration)->toBe(200)
+        ->and($inactive->refresh()->domain_last_checked_at)->toBeNull();
 });
 
-test('domain:check command sends notification for expiring domains', function () {
-    $monitor = Monitor::factory()->create([
-        'url' => 'https://example.com',
-        'is_active' => true,
-    ]);
+test('domain:check command asks once for monitors that share a domain', function () {
+    fakeRdap(['example.com' => rdapAnswer('2099-06-15T04:00:00Z')]);
+    Monitor::factory()->create(['type' => 'website', 'url' => 'https://example.com']);
+    Monitor::factory()->create(['type' => 'website', 'url' => 'https://shop.example.com/cart']);
 
-    $domainService = Mockery::mock(DomainExpirationService::class);
-    $notificationService = Mockery::mock(TelegramNotificationService::class);
+    $this->artisan('domain:check')->assertSuccessful();
 
-    $domainService->shouldReceive('getDomainExpiration')
-        ->once()
-        ->andReturn([
-            'expires_at' => now()->addDays(15),
-            'days_until_expiration' => 15,
-            'error_message' => null,
-        ]);
-
-    $domainService->shouldReceive('isExpiringSoon')
-        ->once()
-        ->with(15)
-        ->andReturn(true);
-
-    $notificationService->shouldReceive('sendDomainExpiringNotification')
-        ->once()
-        ->with(Mockery::on(function ($mon) use ($monitor) {
-            return $mon->id === $monitor->id;
-        }), Mockery::type('array'))
-        ->andReturn(true);
-
-    app()->instance(DomainExpirationService::class, $domainService);
-    app()->instance(TelegramNotificationService::class, $notificationService);
-
-    Artisan::call('domain:check');
-
-    expect(Artisan::output())->toContain('Expiring Soon');
+    expect(Monitor::whereDate('domain_expires_at', '2099-06-15')->count())->toBe(2);
+    expect(Http::recorded(fn ($request) => str_contains($request->url(), 'rdap.test')))->toHaveCount(1);
 });
 
-test('domain:check command sends notification for expired domains', function () {
-    $monitor = Monitor::factory()->create([
-        'url' => 'https://example.com',
-        'is_active' => true,
-    ]);
+test('domain:check command never sends a notification', function () {
+    configureTelegram();
+    fakeRdap(['example.com' => rdapAnswer(now()->addDays(3)->toIso8601ZuluString())]);
+    Monitor::factory()->create(['type' => 'website', 'url' => 'https://example.com']);
 
-    $domainService = Mockery::mock(DomainExpirationService::class);
-    $notificationService = Mockery::mock(TelegramNotificationService::class);
+    $this->artisan('domain:check')->assertSuccessful();
 
-    $domainService->shouldReceive('getDomainExpiration')
-        ->once()
-        ->andReturn([
-            'expires_at' => now()->subDays(5),
-            'days_until_expiration' => 0,
-            'error_message' => null,
-        ]);
+    Http::assertNotSent(fn ($request) => str_contains($request->url(), 'api.telegram.org'));
+});
 
-    $notificationService->shouldReceive('sendDomainExpiredNotification')
-        ->once()
-        ->with(Mockery::on(function ($mon) use ($monitor) {
-            return $mon->id === $monitor->id;
-        }), Mockery::type('array'))
-        ->andReturn(true);
-
-    app()->instance(DomainExpirationService::class, $domainService);
-    app()->instance(TelegramNotificationService::class, $notificationService);
+test('domain:check command shows expired domains', function () {
+    fakeRdap(['example.com' => rdapAnswer(now()->addYear()->toIso8601ZuluString(), ['redemption period'])]);
+    Monitor::factory()->create(['type' => 'website', 'url' => 'https://example.com']);
 
     Artisan::call('domain:check');
 
-    expect(Artisan::output())->toContain('Expired');
+    expect(Artisan::output())->toContain('expired');
 });
 
 test('domain:check command handles errors gracefully', function () {
-    $monitor = Monitor::factory()->create([
-        'url' => 'https://example.com',
-        'is_active' => true,
-    ]);
+    fakeRdap(['broken.com' => 500, 'example.com' => rdapAnswer('2099-06-15T04:00:00Z')]);
+    $broken = Monitor::factory()->create(['type' => 'website', 'url' => 'https://broken.com']);
+    $working = Monitor::factory()->create(['type' => 'website', 'url' => 'https://example.com']);
 
-    $domainService = Mockery::mock(DomainExpirationService::class);
-    $notificationService = Mockery::mock(TelegramNotificationService::class);
+    $this->artisan('domain:check')->expectsOutputToContain('failed')->assertSuccessful();
 
-    $domainService->shouldReceive('getDomainExpiration')
-        ->once()
-        ->andReturn([
-            'expires_at' => null,
-            'days_until_expiration' => null,
-            'error_message' => 'Connection failed',
-        ]);
-
-    app()->instance(DomainExpirationService::class, $domainService);
-    app()->instance(TelegramNotificationService::class, $notificationService);
-
-    Artisan::call('domain:check');
-
-    $monitor->refresh();
-
-    expect($monitor->domain_error_message)->toBe('Connection failed');
-    expect(Artisan::output())->toContain('Errors');
+    expect($broken->refresh()->domain_status)->toBe(DomainStatus::Failed)
+        ->and($broken->domain_error_message)->toContain('HTTP 500')
+        ->and($working->refresh()->domain_status)->toBe(DomainStatus::Registered);
 });
 
 test('domain:check command handles no active monitors', function () {
-    Monitor::factory()->create([
-        'url' => 'https://example.com',
-        'is_active' => false,
-    ]);
+    Monitor::factory()->create(['url' => 'https://example.com', 'is_active' => false]);
 
-    Artisan::call('domain:check');
+    $this->artisan('domain:check')->expectsOutputToContain('No active website monitors found')->assertSuccessful();
+});
 
-    expect(Artisan::output())->toContain('No active monitors found');
+test('domain:lookup command shows the source and saves nothing', function () {
+    fakeRdap(['example.com' => rdapAnswer('2099-06-15T04:00:00Z')]);
+    $monitor = Monitor::factory()->create(['type' => 'website', 'url' => 'https://example.com']);
+
+    Artisan::call('domain:lookup', ['domain' => ['https://www.example.com', 'localhost']]);
+
+    expect(Artisan::output())->toContain('example.com')
+        ->toContain('2099-06-15')
+        ->toContain('rdap')
+        ->toContain('https://rdap.test/')
+        ->toContain('No registrable domain');
+    expect($monitor->refresh()->domain_expires_at)->toBeNull();
 });
