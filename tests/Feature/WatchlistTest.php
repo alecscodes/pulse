@@ -37,6 +37,8 @@ test('only administrators get the hour of the summary', function () {
         ->get(route('profile.edit'))
         ->assertInertia(fn (Assert $page) => $page->where('digestHour', 9));
 
+    $this->flushSession();
+
     actingAs(User::factory()->create(['is_admin' => false]))
         ->get(route('profile.edit'))
         ->assertInertia(fn (Assert $page) => $page->where('digestHour', null));

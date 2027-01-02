@@ -48,3 +48,23 @@ test('correct password must be provided to update password', function () {
         ->assertSessionHasErrors('current_password')
         ->assertRedirect(route('user-password.edit'));
 });
+
+test('changing the password logs out the other devices and keeps this one', function () {
+    $user = User::factory()->withoutTwoFactor()->create();
+
+    $this->post(route('login.store'), ['email' => $user->email, 'password' => 'password']);
+    $this->get(route('profile.edit'))->assertOk();
+    $otherDevice = session()->all();
+
+    $this->put(route('user-password.update'), [
+        'current_password' => 'password',
+        'password' => 'new-password',
+        'password_confirmation' => 'new-password',
+    ])->assertSessionHasNoErrors();
+
+    $this->get(route('profile.edit'))->assertOk();
+
+    $this->flushSession();
+    auth()->forgetGuards();
+    $this->withSession($otherDevice)->get(route('profile.edit'))->assertRedirect(route('login'));
+});

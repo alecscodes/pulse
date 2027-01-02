@@ -2,6 +2,8 @@
 
 use App\Models\Setting;
 use App\Models\User;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Sleep;
 
 test('registration is disabled by default', function () {
     $user = User::factory()->create();
@@ -206,4 +208,27 @@ test('user:admin command gives and removes administrator rights', function () {
 
     expect($user->refresh()->is_admin)->toBeTrue()
         ->and($admin->refresh()->is_admin)->toBeFalse();
+});
+
+test('two people who register at the same moment do not both become administrator', function () {
+    $lock = Cache::lock('registration', 10);
+    $lock->get();
+
+    Sleep::fake();
+    Sleep::whenFakingSleep(function () use ($lock) {
+        if (User::count() === 0) {
+            User::factory()->admin()->create();
+            $lock->release();
+        }
+    });
+
+    $this->post('/register', [
+        'name' => 'Second',
+        'email' => 'second@example.com',
+        'password' => 'a-long-password',
+        'password_confirmation' => 'a-long-password',
+        'terms' => '1',
+    ])->assertSessionHasErrors(['email' => 'Registration is currently disabled.']);
+
+    expect(User::count())->toBe(1);
 });

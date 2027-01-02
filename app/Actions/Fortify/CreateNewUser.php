@@ -4,6 +4,7 @@ namespace App\Actions\Fortify;
 
 use App\Models\Setting;
 use App\Models\User;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -14,11 +15,21 @@ class CreateNewUser implements CreatesNewUsers
     use PasswordValidationRules;
 
     /**
-     * Validate and create a newly registered user.
+     * Validate and create a newly registered user. One at a time, so that only one can be the first.
      *
      * @param  array<string, string>  $input
      */
     public function create(array $input): User
+    {
+        return Cache::lock('registration', 10)->block(10, fn () => $this->register($input));
+    }
+
+    /**
+     * Validate the input and save the user.
+     *
+     * @param  array<string, string>  $input
+     */
+    private function register(array $input): User
     {
         // Check if registration is allowed
         if (! Setting::isRegistrationAllowed()) {
