@@ -48,10 +48,11 @@ class WhoisParser
         $lines = preg_split('/\R/', $response) ?: [];
         $records = array_filter($lines, fn (string $line) => preg_match('/^\s*[%#]/', $line) !== 1);
 
-        $expiresAt = $this->expirationDate($records);
+        $states = $this->states($records);
+        $expiresAt = RdapClient::renewedDate($this->expirationDate($records), $states);
 
         $status = match (true) {
-            RdapClient::isLapsed($this->states($records)) => DomainStatus::Expired,
+            RdapClient::isLapsed($states) => DomainStatus::Expired,
             $expiresAt !== null => DomainStatus::Registered,
             (bool) preg_match(self::FREE, $response) => DomainStatus::NotRegistered,
             $this->describes($domain, $records) => DomainStatus::NotPublished,

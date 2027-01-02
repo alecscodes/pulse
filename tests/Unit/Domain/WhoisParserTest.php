@@ -67,3 +67,25 @@ test('it rejects dates that do not exist', function () {
     expect((new WhoisParser)->parseDate('2027-02-31'))->toBeNull()
         ->and((new WhoisParser)->parseDate('not a date'))->toBeNull();
 });
+
+test('a .it domain that the registry renewed is good for another year, even while the old date is shown', function (string $status, string $today, DomainStatus $expectedStatus, string $expectedDate) {
+    $this->travelTo($today);
+
+    $result = (new WhoisParser)->parse(<<<WHOIS
+        Domain:             example.it
+        Status:             {$status}
+        Signed:             yes
+        Created:            2005-12-29 00:00:00
+        Last Update:        2026-12-30 00:32:18
+        Expire Date:        2026-12-29
+        WHOIS, 'example.it', 'whois.nic.it');
+
+    expect($result->status)->toBe($expectedStatus)
+        ->and($result->expiresAt->toDateString())->toBe($expectedDate);
+})->with([
+    'before the date' => ['ok', '2026-12-28 09:00', DomainStatus::Registered, '2026-12-29'],
+    'renewed' => ['ok / autoRenewPeriod', '2027-01-02 09:00', DomainStatus::Registered, '2027-12-29'],
+    'renewed, with a transfer lock' => ['clientTransferProhibited / autoRenewPeriod', '2027-01-02 09:00', DomainStatus::Registered, '2027-12-29'],
+    'past its date and not renewed' => ['inactive / noRegistrar', '2027-01-02 09:00', DomainStatus::Registered, '2026-12-29'],
+    'given up' => ['pendingDelete / redemptionPeriod', '2027-01-02 09:00', DomainStatus::Expired, '2026-12-29'],
+]);

@@ -128,7 +128,7 @@ class ExpiryDigestService
             ->get()
             ->toBase()
             ->filter($isDue)
-            ->groupBy(fn (Monitor $monitor) => $monitor->domain_name ?? $monitor->url)
+            ->groupBy(fn (Monitor $monitor) => $this->domains->registrableDomain($monitor->url) ?? $monitor->url)
             ->each(function (Collection $monitors) {
                 $result = null;
 

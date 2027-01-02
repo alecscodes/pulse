@@ -134,7 +134,7 @@ class RdapClient
                 $expiresAt !== null => DomainStatus::Registered,
                 default => DomainStatus::NotPublished,
             },
-            expiresAt: $expiresAt,
+            expiresAt: self::renewedDate($expiresAt, $states),
             source: 'rdap',
             server: $server,
         );
@@ -151,6 +151,19 @@ class RdapClient
         return in_array('redemptionperiod', $states, true)
             || in_array('pendingdelete', $states, true)
             || (in_array('autorenewperiod', $states, true) && in_array('clienthold', $states, true));
+    }
+
+    /**
+     * Some registries, such as .it, renew a domain on its expiration date but keep showing the old date for the
+     * next 15 days. Until then only the status tells that the domain is good for another year.
+     *
+     * @param  array<int, string>  $states  lower case EPP status codes without spaces
+     */
+    public static function renewedDate(?Carbon $expiresAt, array $states): ?Carbon
+    {
+        return $expiresAt?->isPast() && in_array('autorenewperiod', $states, true)
+            ? $expiresAt->copy()->addYearNoOverflow()
+            : $expiresAt;
     }
 
     /**
