@@ -85,7 +85,7 @@ class MonitorCheck extends Model
             ->selectRaw("{$tenMinutes} as ten_minutes, avg(response_time) as response_time")
             ->get()
             ->map(fn (object $row) => [
-                'at' => Carbon::parse("{$row->ten_minutes}0:00")->toISOString(),
+                'at' => Carbon::parse("{$row->ten_minutes}0:00")->toIso8601ZuluString('microsecond'),
                 'response_time' => (int) round((float) $row->response_time),
             ]);
     }
