@@ -421,3 +421,41 @@ test('the attempts of a banned visitor are logged once an hour, with a short pat
 
     expect($attempts())->toHaveCount(2);
 });
+
+test('a single ipv6 address that an older version banned can be removed from the list', function () {
+    DB::table('banned_ips')->insert(['ip' => '2a00:1450:4001:82a::5', 'reason' => 'x', 'created_at' => now(), 'updated_at' => now()]);
+
+    $this->actingAs(User::factory()->admin()->create())
+        ->delete(route('banned-ips.destroy'), ['ip' => '2a00:1450:4001:82a::5'])
+        ->assertRedirect(route('banned-ips.index'));
+
+    expect(DB::table('banned_ips')->count())->toBe(0);
+});
+
+test('failed logins are logged with a short address, and ban nobody on the local network', function () {
+    $this->withServerVariables(['REMOTE_ADDR' => '192.168.1.20']);
+
+    for ($attempt = 1; $attempt <= 3; $attempt++) {
+        $this->post('/login', ['email' => str_repeat('a', 5000).'@example.com', 'password' => 'wrong'])->assertRedirect();
+    }
+
+    expect(DB::table('banned_ips')->count())->toBe(0)
+        ->and(Log::where('message', 'Failed login attempt')->count())->toBe(0);
+
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.70'])
+        ->post('/login', ['email' => str_repeat('a', 5000).'@example.com', 'password' => 'wrong']);
+
+    expect(Log::where('message', 'Failed login attempt')->sole()->context)
+        ->toMatchArray(['ip' => '203.0.113.70', 'attempts' => 1])
+        ->email->toBe(str_repeat('a', 250).'…');
+});
+
+test('a lifted ban is over right away', function (string $option) {
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.71'])->get('/.env')->assertForbidden();
+    $this->get('/login')->assertForbidden();
+    DB::table('banned_ips')->update(['created_at' => now()->subDays(91)]);
+
+    $this->artisan("ip:unban {$option}")->assertSuccessful();
+
+    $this->get('/login')->assertOk();
+})->with(['--all', '--expired', '203.0.113.71']);

@@ -114,15 +114,15 @@ class IpBanService
     }
 
     /**
-     * Lift the ban of an IP address.
+     * Lift the ban of an IP address. Older versions banned a single IPv6 address instead of its network.
      */
     public function unban(string $ip): bool
     {
-        $ip = $this->network($ip);
-        $deleted = DB::table('banned_ips')->where('ip', $ip)->delete() > 0;
+        $network = $this->network($ip);
+        $deleted = DB::table('banned_ips')->whereIn('ip', [$ip, $network])->delete() > 0;
 
         if ($deleted) {
-            Cache::forget("banned_ip_{$ip}");
+            Cache::forget("banned_ip_{$network}");
             $this->logService->info('security', 'IP unbanned', ['ip' => $ip]);
         }
 

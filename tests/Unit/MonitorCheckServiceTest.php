@@ -169,6 +169,7 @@ test('checkMonitor returns down when content validation fails', function () {
 
     expect($result['status'])->toBe('down');
     expect($result['content_valid'])->toBeFalse();
+    expect($result['error_message'])->toBe('Content validation failed');
 });
 
 test('checkMonitor title validation requires exact match and does not accept title string elsewhere in body', function () {

@@ -279,3 +279,43 @@ test('the monitors of administrators come first', function () {
 
     expect(telegramMessages()[0])->toMatch('/admin-site\.com.*urgent\.com/s');
 });
+
+test('a certificate is mentioned once per threshold', function () {
+    monitorWithCertificate('example.com', 7);
+
+    $this->artisan('notifications:digest')->assertSuccessful();
+    $this->travelTo('2026-09-24 09:05');
+    $this->artisan('notifications:digest')->assertSuccessful();
+
+    expect(telegramMessages())->toHaveCount(1);
+});
+
+test('what turns up after the summary waits for the next morning', function () {
+    monitorWithDomain('example.com', 7);
+    $resumedLater = monitorWithDomain('example.org', 8, ['is_active' => false]);
+    $this->artisan('notifications:digest')->assertSuccessful();
+
+    $resumedLater->update(['is_active' => true]);
+    $this->travelTo('2026-09-23 10:05');
+    $this->artisan('notifications:digest')->assertSuccessful();
+    expect(telegramMessages())->toHaveCount(1);
+
+    $this->travelTo('2026-09-24 09:05');
+    $this->artisan('notifications:digest')->assertSuccessful();
+    expect(telegramMessages())->toHaveCount(2)
+        ->and(telegramMessages()[1])->toContain('example.org')->not->toContain('example.com');
+});
+
+test('the summary says in words how much time is left', function (int $days, string $expected) {
+    monitorWithDomain('example.com', $days);
+
+    $this->artisan('notifications:digest')->assertSuccessful();
+
+    expect(telegramMessages()[0])->toContain("<b>example.com</b> {$expected}");
+})->with([
+    [-5, 'expired 5 days ago (2026-09-18)'],
+    [-1, 'expired yesterday (2026-09-22)'],
+    [0, 'expires today (2026-09-23)'],
+    [1, 'expires tomorrow (2026-09-24)'],
+    [2, 'expires in 2 days (2026-09-25)'],
+]);

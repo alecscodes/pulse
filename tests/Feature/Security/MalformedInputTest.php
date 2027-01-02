@@ -28,6 +28,7 @@ test('an unknown appearance cookie falls back to the system setting', function (
         ->assertSee("const appearance = '{$expected}'", false);
 })->with([
     'dark' => ['dark', 'dark'],
+    'light' => ['light', 'light'],
     'a list' => [['x'], 'system'],
     'something else' => ['<script>', 'system'],
 ]);
