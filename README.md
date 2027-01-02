@@ -63,7 +63,7 @@ docker compose up -d --wait
 docker compose exec app php artisan optimize
 ```
 
-The app runs on port 80. To use another port, set `APP_PORT` in `.env`. To cap memory per container, set `APP_MEMORY_LIMIT` (e.g. `1g`).
+The app runs on port 80 of every IPv4 address of the server. To change that, set `APP_PORT` and `APP_ADDRESS` in `.env`. To cap memory per container, set `APP_MEMORY_LIMIT` (e.g. `1g`).
 
 **Update**
 
@@ -121,7 +121,7 @@ Something broken after an update? Run `php artisan optimize:clear`, then `php ar
 
 ### 🔐 HTTPS
 
-Pulse itself answers over plain HTTP. On a server that others can reach, put a reverse proxy with HTTPS in front of it, such as Caddy, nginx, Traefik or Cloudflare. With Caddy on the same server and `APP_PORT=127.0.0.1:8080` in `.env`, this is the whole configuration:
+Pulse itself answers over plain HTTP. On a server that others can reach, put a reverse proxy with HTTPS in front of it, such as Caddy, nginx, Traefik or Cloudflare. With Caddy on the same server, and `APP_ADDRESS=127.0.0.1` and `APP_PORT=8080` in `.env`, this is the whole configuration:
 
 ```
 pulse.example.com {
@@ -129,7 +129,7 @@ pulse.example.com {
 }
 ```
 
-Set `APP_URL` to the public address (`https://pulse.example.com`). Proxies on the same server, in a private network or at Cloudflare are trusted on their own, and the login cookie is then sent over HTTPS only. For any other proxy, set [`TRUSTED_PROXIES`](#-ip-banning).
+Set `APP_URL` to the public address (`https://pulse.example.com`): links in password reset emails use it. Proxies on the same server, in a private network or at Cloudflare are trusted on their own, and the login cookie is then sent over HTTPS only. For any other proxy, set [`TRUSTED_PROXIES`](#-ip-banning).
 
 ### 💾 Backup and Restore
 
@@ -138,12 +138,14 @@ Keep both parts of a backup together: the data, and `.env`. Without its `APP_KEY
 **Docker**
 
 ```bash
-mkdir -p backup
-docker compose stop
-docker compose cp app:/app/storage/app/. backup/data
-cp .env backup/.env
+mkdir backup \
+  && docker compose stop \
+  && docker compose cp app:/app/storage/app/. backup/data \
+  && cp .env backup/.env
 docker compose start
 ```
+
+Monitoring pauses for a few seconds. Move the `backup` folder to another computer, and keep it private: it holds all your data and the key to it.
 
 To restore, on the same server or on a new one where the project is cloned:
 
@@ -167,6 +169,7 @@ This replaces the current data. The volume is called `<folder>_storage`, so chan
 
 - **Administrators:** the oldest account becomes the administrator. Other accounts keep their monitors, but no longer see the logs and the monitoring, registration and banned IP settings. Use `php artisan user:admin` to change this.
 - **Reverse proxies:** a proxy with a public address, other than Cloudflare, has to be in [`TRUSTED_PROXIES`](#-ip-banning). Otherwise all visitors share its address, and are banned together.
+- **Address:** links in password reset emails now lead to `APP_URL`, so set it to the address you open Pulse at. Docker answers on IPv4 only, because it hides the address of IPv6 visitors. A reverse proxy in front of it can still offer IPv6.
 - **Expiry messages:** domains and certificates arrive in one message in the morning instead of at night.
 - **Docker:** Pulse no longer runs as root. The data of the old version is handed over on its own, at the first start.
 
@@ -205,7 +208,9 @@ Configure validation to ensure your site returns expected content:
 - **Title validation**: Must match exactly (e.g., setting "Welcome to My Site" will only pass if the page title is exactly "Welcome to My Site")
 - **Content validation**: Must include the phrase (e.g., setting "Welcome to our website" will pass if the page content contains this phrase anywhere, like "Welcome to our website for all visitors" or "You are welcome to our website anytime")
 
-You can set either validation type independently, or both together. When both are set, both conditions must pass.
+You can set either validation type independently, or both together. When both are set, both conditions must pass. Only the first 5 MB of a page are searched.
+
+The content of addresses on the local network is only checked for administrators. For other accounts, such a monitor only tells whether the address answers.
 
 ### 🔒 SSL Certificate Monitoring
 
@@ -279,7 +284,7 @@ Pulse automatically bans IPs for suspicious activity:
 - 2 failed login attempts within an hour (a successful login resets the count)
 - Asking for addresses that only scanners look for (e.g., `/wp-admin`, `/.env`)
 
-Logged in users and addresses on the local network are never banned for a missing page.
+Logged in users and addresses on the local network are never banned for a missing page, and neither is a visitor whose browser was sent there by another website. IPv6 visitors are banned by network (`/64`).
 
 **Behind a reverse proxy:** private networks and Cloudflare are trusted automatically. For any other proxy, set its address in `.env`, otherwise all visitors share the proxy's IP:
 
