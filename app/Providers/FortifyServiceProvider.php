@@ -6,6 +6,7 @@ use App\Actions\Fortify\CreateNewUser;
 use App\Actions\Fortify\ResetUserPassword;
 use App\Models\Setting;
 use App\Services\IpBanService;
+use App\Support\FlashToast;
 use Illuminate\Auth\Events\Failed;
 use Illuminate\Auth\Events\Login;
 use Illuminate\Cache\RateLimiting\Limit;
@@ -72,10 +73,11 @@ class FortifyServiceProvider extends ServiceProvider
             'status' => $request->session()->get('status'),
         ]));
 
-        Fortify::registerView(function (Request $request) {
-            // Block access to registration view if registration is disabled
+        Fortify::registerView(function () {
             if (! Setting::isRegistrationAllowed()) {
-                abort(403, 'Registration is currently disabled.');
+                FlashToast::error('Registration is currently disabled.');
+
+                return redirect()->route('login');
             }
 
             return Inertia::render('auth/Register');

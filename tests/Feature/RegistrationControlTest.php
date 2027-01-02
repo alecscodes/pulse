@@ -24,12 +24,12 @@ test('registration can be enabled by admin', function () {
     expect(Setting::isRegistrationAllowed())->toBeTrue();
 });
 
-test('register route is blocked when registration is disabled', function () {
+test('register route leads to the login page when registration is disabled', function () {
     $user = User::factory()->create();
 
-    $response = $this->get('/register');
-    $response->assertForbidden();
-    $response->assertSee('Registration is currently disabled');
+    $this->get('/register')
+        ->assertRedirect('/login')
+        ->assertInertiaFlash('toast', ['type' => 'error', 'message' => 'Registration is currently disabled.']);
 });
 
 test('register route is accessible when no users exist', function () {
