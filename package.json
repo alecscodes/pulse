@@ -29,26 +29,23 @@
         "typescript": "^5.2.2",
         "typescript-eslint": "^8.23.0",
         "vite": "^8.0.16",
-        "vue-tsc": "^2.2.4"
+        "vue-tsc": "^3.4.5"
     },
     "dependencies": {
         "@inertiajs/vite": "^3.4.0",
         "@inertiajs/vue3": "^3.4.0",
-        "@vee-validate/zod": "^4.15.1",
         "@vueuse/core": "^12.8.2",
         "class-variance-authority": "^0.7.1",
         "clsx": "^2.1.1",
         "laravel-vite-plugin": "^3.1.0",
         "lucide-vue-next": "^0.468.0",
-        "playwright": "^1.57.0",
+        "playwright": "~1.65.2",
         "reka-ui": "^2.4.1",
         "tailwind-merge": "^3.2.0",
         "tailwindcss": "^4.1.1",
         "tw-animate-css": "^1.2.5",
-        "vee-validate": "^4.15.1",
         "vue": "^3.5.13",
-        "vue-sonner": "^2.0.9",
-        "zod": "^3.24.0"
+        "vue-sonner": "^2.0.9"
     },
     "optionalDependencies": {
         "@rollup/rollup-linux-x64-gnu": "4.9.5",
