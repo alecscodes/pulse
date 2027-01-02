@@ -2,24 +2,21 @@
 
 > **Website uptime monitoring** built with Laravel & Vue  
 > Track websites and get instant notifications when they go down.
----
-
-## 🎥 Deploy Demo
 
 <p align="center">
-  <a href="https://streamable.com/aigbjy" target="_blank">
-    <img
-      src="https://cdn-cf-east.streamable.com/image/aigbjy.jpg?Expires=1763553176117&Key-Pair-Id=APKAIEYUVEN4EVB2OKEQ&Signature=XhqhbWeIdJJrMLrpKOYXePrjqR4aeruj5HePbtqHi-UZeE1QZDOA8woljhzLZb-WZoL7eVfhg3xEHtNT4QaVbDaxDybIf6u4dPiFHu3J6eb32C~Ug2lW1nK9wYKtbRAcZ6jjW2rQP3fmDgO0RfCYbL1beOJlJjmvqdhDdYqa1yuC1wU9khDv~iRFZgwpwUJo04SweQaKYgEalEsety0TAwjxLTGKIk8lKlKR9RY2Vc0ng0FzvMfYmqSmMMbyd6Uj2LM5oThTVyG6l8ywXkVmV0U6AoEyWLphloEuxx-Cnp7ToMP1a1Y4OMOLRRiE0ig98vJTLdvE1tiaHA5oYenhZQ__"
-      alt="Pulse Deploy Demo"
-      style="width:100%;max-width:900px;border-radius:16px;box-shadow:0 4px 12px rgba(0,0,0,0.15);cursor:pointer;"
-    >
-  </a>
+  <img src=".github/images/dashboard.png" alt="The front page names the website that is down and shows the uptime and response times" width="900">
 </p>
 
-<p align="center">
-  <em>Watch how to clone, configure, and deploy <b>Pulse</b> in under 2 minutes.</em><br>
-  <a href="https://streamable.com/aigbjy" target="_blank">▶️ Watch on Streamable</a>
-</p>
+<details>
+<summary>More screenshots</summary>
+
+![A monitor with its uptime, the last 90 days and its response times](.github/images/monitor.png)
+
+![The list of monitors in dark mode](.github/images/monitors-dark.png)
+
+</details>
+
+🎥 [Watch how to clone, configure and deploy Pulse in under 2 minutes](https://streamable.com/aigbjy)
 
 ---
 
@@ -28,6 +25,8 @@
 - [Quick Start](#-quick-start)
   - [Docker](#-docker)
   - [Hosting](#-hosting)
+  - [HTTPS](#-https)
+  - [Backup and Restore](#-backup-and-restore)
 - [Features](#-features)
 - [Usage](#-usage)
   - [Content Validation Rules](#content-validation-rules)
@@ -76,7 +75,9 @@ docker compose up -d --wait
 docker compose exec app php artisan optimize
 ```
 
-Your data (database and uploaded files) is kept in a Docker volume, so updates never delete it.
+Your data is kept in a Docker volume, so updates never delete it. Make a [backup](#-backup-and-restore) first anyway.
+
+Updating from a version before 2027? Read [what changes](#what-changes-when-updating-from-2026).
 
 Update not showing up? Rebuild with `docker compose build --no-cache`.
 
@@ -117,6 +118,57 @@ php artisan reload
 ```
 
 Something broken after an update? Run `php artisan optimize:clear`, then `php artisan optimize`.
+
+### 🔐 HTTPS
+
+Pulse itself answers over plain HTTP. On a server that others can reach, put a reverse proxy with HTTPS in front of it, such as Caddy, nginx, Traefik or Cloudflare. With Caddy on the same server and `APP_PORT=127.0.0.1:8080` in `.env`, this is the whole configuration:
+
+```
+pulse.example.com {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+Set `APP_URL` to the public address (`https://pulse.example.com`). Proxies on the same server, in a private network or at Cloudflare are trusted on their own, and the login cookie is then sent over HTTPS only. For any other proxy, set [`TRUSTED_PROXIES`](#-ip-banning).
+
+### 💾 Backup and Restore
+
+Keep both parts of a backup together: the data, and `.env`. Without its `APP_KEY`, the Telegram token and two-factor logins cannot be read.
+
+**Docker**
+
+```bash
+mkdir -p backup
+docker compose stop
+docker compose cp app:/app/storage/app/. backup/data
+cp .env backup/.env
+docker compose start
+```
+
+To restore, on the same server or on a new one where the project is cloned:
+
+```bash
+cp backup/.env .env
+docker compose build
+docker compose down
+docker volume rm -f pulse_storage
+docker compose create
+docker compose cp backup/data/. app:/app/storage/app
+docker compose run --rm app php artisan migrate --force
+docker compose up -d --wait
+docker compose exec app php artisan optimize
+```
+
+This replaces the current data. The volume is called `<folder>_storage`, so change `pulse_storage` if the project is in another folder.
+
+**Hosting**: stop the cron job, copy `.env` and `database/database.sqlite` (or dump your MySQL or PostgreSQL database), then start the cron job again. To restore, put both back and run `php artisan migrate --force`.
+
+### What Changes When Updating from 2026
+
+- **Administrators:** the oldest account becomes the administrator. Other accounts keep their monitors, but no longer see the logs and the monitoring, registration and banned IP settings. Use `php artisan user:admin` to change this.
+- **Reverse proxies:** a proxy with a public address, other than Cloudflare, has to be in [`TRUSTED_PROXIES`](#-ip-banning). Otherwise all visitors share its address, and are banned together.
+- **Expiry messages:** domains and certificates arrive in one message in the morning instead of at night.
+- **Docker:** Pulse no longer runs as root. The data of the old version is handed over on its own, at the first start.
 
 ## ✨ Features
 
@@ -209,6 +261,7 @@ The timezone is taken from the browser of the first administrator who logs in, u
 
 - Registration is **automatically enabled** for the first user
 - Registration is **automatically disabled** after the first user is created
+- Everyone who creates an account has to accept the [license](LICENSE) and the [disclaimer](DISCLAIMER.md)
 - Manual control available via **Settings → Registration**
 - The first account is the **administrator**. Only administrators see the logs and the monitoring, registration and banned IP settings
 
@@ -321,7 +374,8 @@ Visit `http://localhost:8000` to access the application.
 ### Running Tests
 
 ```bash
-php artisan test          # Run all tests
+php artisan test                                                        # Run all tests
+npx playwright install chromium && vendor/bin/pest tests/Browser        # Run the browser tests
 ```
 
 ### Code Quality
@@ -353,7 +407,7 @@ Anyone may use, change and share this project free of charge, at home or at work
 
 Pulse is provided **"as is"**, without warranty of any kind. You use it at your own risk, and the authors are not liable for any loss or damage, to the maximum extent permitted by law. For critical services, always keep a second monitoring system.
 
-By installing or running it, you confirm that you have read and accept the [disclaimer](DISCLAIMER.md) and the license, and that you have checked the code yourself. If you do not agree, do not use it.
+By installing or running it, you confirm that you have read and accept the [disclaimer](DISCLAIMER.md), which lists [everything that runs](DISCLAIMER.md#what-runs-when-you-use-pulse), and the license, and that you have checked the code yourself. If you do not agree, do not use it.
 
 ---
 
