@@ -278,6 +278,8 @@ test('a header with an invalid name is reported on its field', function () {
 });
 
 test('pausing a monitor or changing its address ends the open downtime without an alert', function (array $change) {
+    $this->freezeSecond();
+
     $user = User::factory()->create();
     $monitor = Monitor::factory()->create(['user_id' => $user->id, 'type' => 'website', 'url' => 'https://example.com']);
     $downtime = MonitorDowntime::factory()->create(['monitor_id' => $monitor->id, 'started_at' => now()->subMinutes(10), 'ended_at' => null, 'duration_seconds' => null]);

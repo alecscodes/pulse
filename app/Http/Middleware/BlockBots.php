@@ -23,6 +23,9 @@ class BlockBots
         'python-requests', 'apache-httpclient', 'rest-client',
     ];
 
+    /**
+     * Turn bots away, and ask search engines not to index anything.
+     */
     public function handle(Request $request, Closure $next): Response
     {
         $userAgent = strtolower($request->userAgent() ?? '');

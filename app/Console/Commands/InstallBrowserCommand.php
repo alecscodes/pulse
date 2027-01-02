@@ -29,12 +29,12 @@ class InstallBrowserCommand extends Command
         $this->info('Checking Playwright installation...');
 
         if ($service->browsersInstalled()) {
-            $this->info('Playwright is already installed and Firefox is available.');
+            $this->info('Playwright is already installed and Chromium is available.');
 
             return Command::SUCCESS;
         }
 
-        $this->info('Installing Playwright with Firefox (this may take a few minutes)...');
+        $this->info('Installing Playwright with Chromium (this may take a few minutes)...');
 
         if ($service->installBrowsers()) {
             $this->info('Playwright installed successfully.');

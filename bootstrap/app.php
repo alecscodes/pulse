@@ -1,10 +1,12 @@
 <?php
 
+use App\Http\Middleware\AddSecurityHeaders;
 use App\Http\Middleware\BlockBots;
 use App\Http\Middleware\CheckBannedIp;
 use App\Http\Middleware\CloudflareClientIp;
 use App\Http\Middleware\HandleAppearance;
 use App\Http\Middleware\HandleInertiaRequests;
+use App\Http\Middleware\RejectMalformedInput;
 use App\Services\IpBanService;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -21,8 +23,9 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        $middleware->append(CloudflareClientIp::class);
+        $middleware->append([CloudflareClientIp::class, AddSecurityHeaders::class, RejectMalformedInput::class]);
         $middleware->encryptCookies(except: ['appearance']);
+        $middleware->authenticateSessions();
 
         $middleware->web(prepend: [
             BlockBots::class,
@@ -45,7 +48,15 @@ return Application::configure(basePath: dirname(__DIR__))
             $service = app(IpBanService::class);
             $path = $request->path();
 
-            if (! in_array($e->getStatusCode(), [403, 404], true) || Auth::check() || ! $service->isSuspiciousPath($path)) {
+            // Another website can make a visitor's browser ask for anything, which is not the visitor's fault.
+            $isSentByAnotherSite = in_array($request->header('Sec-Fetch-Site'), ['cross-site', 'same-site'], true);
+
+            if (
+                ! in_array($e->getStatusCode(), [403, 404], true)
+                || $isSentByAnotherSite
+                || Auth::check()
+                || ! $service->isSuspiciousPath($path)
+            ) {
                 return null;
             }
 

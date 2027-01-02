@@ -6,14 +6,26 @@ x-app: &app
   env_file: .env
   environment:
     DB_DATABASE: /app/storage/app/database.sqlite
+    DB_JOURNAL_MODE: wal
   volumes:
     - storage:/app/storage/app
+  depends_on:
+    permissions:
+      condition: service_completed_successfully
 
 services:
+  # Pulse does not run as root. Data from older versions and restored backups belongs to root until this runs.
+  permissions:
+    <<: *app
+    restart: "no"
+    user: root
+    command: chown -R www-data:www-data storage/app
+    depends_on: {}
+
   app:
     <<: *app
     ports:
-      - ${APP_PORT:-80}:80
+      - ${APP_ADDRESS:-0.0.0.0}:${APP_PORT:-80}:80
     healthcheck:
       test: curl -fs http://localhost/up
       interval: 10s

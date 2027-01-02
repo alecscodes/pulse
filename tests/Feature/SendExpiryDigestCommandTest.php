@@ -3,6 +3,7 @@
 use App\Enums\SslStatus;
 use App\Models\Monitor;
 use App\Models\Setting;
+use App\Models\User;
 use App\Services\SslCheckResult;
 use App\Services\SslCheckService;
 use Illuminate\Http\Client\Factory;
@@ -242,3 +243,79 @@ test('a long list fits in one Telegram message', function () {
         ->and(mb_strlen(strip_tags(telegramMessages()[0])))->toBeLessThan(4096)
         ->and(telegramMessages()[0])->toContain('…and 35 more');
 });
+
+test('what does not fit in the message is mentioned the next morning', function () {
+    foreach (range(1, 30) as $number) {
+        monitorWithDomain("number-{$number}.com", 7);
+    }
+
+    $this->artisan('notifications:digest')->assertSuccessful();
+    $this->travelTo('2026-09-24 09:05');
+    $this->artisan('notifications:digest')->assertSuccessful();
+
+    expect(telegramMessages())->toHaveCount(2)
+        ->and(telegramMessages()[0])->toContain('number-25.com', '…and 5 more')->not->toContain('number-26.com')
+        ->and(telegramMessages()[1])->toContain('number-26.com', 'number-30.com')->not->toContain('number-25.com', 'more');
+});
+
+test('long names never make the message too long for Telegram', function () {
+    foreach (range(1, 20) as $number) {
+        monitorWithDomain(str_repeat('a', 55)."{$number}.com", 7);
+        monitorWithCertificate(implode('.', array_fill(0, 3, str_repeat('a', 60))).".number-{$number}.com", 3);
+    }
+
+    $this->artisan('notifications:digest')->assertSuccessful();
+
+    expect(telegramMessages())->toHaveCount(1)
+        ->and(mb_strlen(telegramMessages()[0]))->toBeLessThan(4096)
+        ->and(telegramMessages()[0])->toContain('Domains', 'SSL certificates', 'more');
+});
+
+test('the monitors of administrators come first', function () {
+    monitorWithDomain('urgent.com', 1, ['user_id' => User::factory()->create(['is_admin' => false])]);
+    monitorWithDomain('admin-site.com', 14, ['user_id' => User::factory()->admin()->create()]);
+
+    $this->artisan('notifications:digest')->assertSuccessful();
+
+    expect(telegramMessages()[0])->toMatch('/admin-site\.com.*urgent\.com/s');
+});
+
+test('a certificate is mentioned once per threshold', function () {
+    monitorWithCertificate('example.com', 7);
+
+    $this->artisan('notifications:digest')->assertSuccessful();
+    $this->travelTo('2026-09-24 09:05');
+    $this->artisan('notifications:digest')->assertSuccessful();
+
+    expect(telegramMessages())->toHaveCount(1);
+});
+
+test('what turns up after the summary waits for the next morning', function () {
+    monitorWithDomain('example.com', 7);
+    $resumedLater = monitorWithDomain('example.org', 8, ['is_active' => false]);
+    $this->artisan('notifications:digest')->assertSuccessful();
+
+    $resumedLater->update(['is_active' => true]);
+    $this->travelTo('2026-09-23 10:05');
+    $this->artisan('notifications:digest')->assertSuccessful();
+    expect(telegramMessages())->toHaveCount(1);
+
+    $this->travelTo('2026-09-24 09:05');
+    $this->artisan('notifications:digest')->assertSuccessful();
+    expect(telegramMessages())->toHaveCount(2)
+        ->and(telegramMessages()[1])->toContain('example.org')->not->toContain('example.com');
+});
+
+test('the summary says in words how much time is left', function (int $days, string $expected) {
+    monitorWithDomain('example.com', $days);
+
+    $this->artisan('notifications:digest')->assertSuccessful();
+
+    expect(telegramMessages()[0])->toContain("<b>example.com</b> {$expected}");
+})->with([
+    [-5, 'expired 5 days ago (2026-09-18)'],
+    [-1, 'expired yesterday (2026-09-22)'],
+    [0, 'expires today (2026-09-23)'],
+    [1, 'expires tomorrow (2026-09-24)'],
+    [2, 'expires in 2 days (2026-09-25)'],
+]);

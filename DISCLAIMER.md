@@ -10,6 +10,7 @@ By downloading, installing, running, changing or sharing Pulse, you confirm that
 
 - you have read this disclaimer and the [license](LICENSE), and you accept both;
 - you have checked the code, or had someone check it for you, and decided for yourself that it is suitable and safe for your use;
+- you know [what runs](#what-runs-when-you-use-pulse) on your server and agree with all of it;
 - you take the risk of using it, and you will not hold the authors responsible for the result.
 
 **If you do not agree, do not use Pulse.**
@@ -21,6 +22,38 @@ Anyone may use, change and share Pulse free of charge, at home or at work. Nobod
 ## Specific to this project
 
 Pulse can miss an outage, report one that did not happen, or send an alert late or not at all. Do not make it the only monitoring for anything where downtime can cause injury, loss or damage. Monitor only the websites and systems you are allowed to monitor.
+
+## What runs when you use Pulse
+
+This describes the version it comes with. The code is the complete and deciding source: read it before you run it.
+
+**Requests it sends, from your server and its IP address**
+
+- to every website you monitor, as often as you set it, with the headers and parameters you entered, by GET or POST;
+- a second visit with a real browser (Chromium, without its own sandbox) when you ask for a title or text that the first answer does not contain. It runs the scripts of that page on your server;
+- a ping (`ping`) to every IP address you monitor;
+- to every monitored HTTPS website once a day, to read its certificate;
+- to IANA, and to the RDAP and WHOIS servers of the domain registries once a day, with the names of the monitored domains;
+- to Google, Cloudflare and Apple when a check fails, to find out whether your own server is offline;
+- to Telegram, if you enter a bot, with the names, addresses and errors of your monitors.
+
+While it is being installed or updated, it also downloads software from Packagist, npm, GitHub, Docker Hub, Debian and the font service Bunny Fonts.
+
+**What it does on your server**
+
+- runs three processes all the time (web server, scheduler, queue), or one cron job every minute;
+- changes the structure of its database when you run the migrations of a new version, and some of those changes cannot be undone;
+- deletes old data every night: checks after 30 days, logs after 7 to 365 days depending on their level, and bans after 90 days;
+- blocks IP addresses for 90 days after 2 failed logins or a visit to an address that only scanners look for. This can also lock out you or the people you give access to. Bots and programs such as `curl` are turned away as well.
+
+**What it keeps**
+
+- accounts: name, email address, hashed password and two-factor data;
+- your monitors with their headers and parameters, which are not encrypted, and the history of their checks;
+- logs of what happened, including the IP address and browser of visitors, and the email address used in failed logins;
+- sessions, with the IP address and browser of whoever visits. One cookie keeps people logged in, and others remember choices such as dark mode.
+
+Pulse does not send any of this to the authors, and contains no analytics or advertising.
 
 ## No warranty
 

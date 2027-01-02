@@ -2,7 +2,9 @@
 
 use App\Models\Monitor;
 use App\Models\MonitorCheck;
+use App\Models\User;
 use App\Services\MonitorCheckService;
+use Illuminate\Contracts\Process\InvokedProcess;
 use Illuminate\Process\PendingProcess;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Process;
@@ -167,6 +169,7 @@ test('checkMonitor returns down when content validation fails', function () {
 
     expect($result['status'])->toBe('down');
     expect($result['content_valid'])->toBeFalse();
+    expect($result['error_message'])->toBe('Content validation failed');
 });
 
 test('checkMonitor title validation requires exact match and does not accept title string elsewhere in body', function () {
@@ -378,3 +381,78 @@ test('local targets are recognised', function (string $type, string $url, bool $
     ['website', 'http://[::1]/', true],
     ['website', 'https://example.com', false],
 ]);
+
+/**
+ * Start a web server on this computer that answers every request with the same page.
+ *
+ * @return array{InvokedProcess, string} the server and its address
+ */
+function startLocalWebsite(): array
+{
+    $port = random_int(20000, 60000);
+    $server = Process::start([PHP_BINARY, '-S', "127.0.0.1:{$port}", '-t', base_path('tests/Fixtures'), base_path('tests/Fixtures/website.php')]);
+    $server->waitUntil(fn (string $type, string $output): bool => str_contains($output, 'started'));
+
+    return [$server, "http://127.0.0.1:{$port}"];
+}
+
+test('only administrators learn what a page on the local network contains', function (bool $isAdmin, string $expectedContent, string $status, ?bool $contentValid) {
+    Http::allowStrayRequests(['http://127.0.0.1*']);
+    [$server, $url] = startLocalWebsite();
+    fakeBrowserContentValidation('Local');
+
+    $monitor = Monitor::factory()->create([
+        'user_id' => User::factory()->create(['is_admin' => $isAdmin]),
+        'type' => 'website',
+        'url' => $url,
+        'method' => 'GET',
+        'enable_content_validation' => true,
+        'expected_content' => $expectedContent,
+    ]);
+
+    expect(app(MonitorCheckService::class)->checkMonitor($monitor))
+        ->status->toBe($status)
+        ->content_valid->toBe($contentValid);
+
+    $server->stop();
+})->with([
+    'administrator, right guess' => [true, 'secret', 'up', true],
+    'administrator, wrong guess' => [true, 'nothing', 'down', false],
+    'other account, right guess' => [false, 'secret', 'up', null],
+    'other account, wrong guess' => [false, 'nothing', 'up', null],
+]);
+
+test('a page that leads the browser to the local network gives nothing away', function (bool $isAdmin, string $status) {
+    Http::fake(['*' => Http::response('<title>Loading</title>')]);
+    Process::fake(['*' => Process::result(output: json_encode(['title' => 'Router', 'textContent' => '', 'address' => '192.168.1.1']))]);
+
+    $monitor = Monitor::factory()->create([
+        'user_id' => User::factory()->create(['is_admin' => $isAdmin]),
+        'type' => 'website',
+        'url' => 'https://example.com',
+        'method' => 'GET',
+        'enable_content_validation' => true,
+        'expected_title' => 'Something else',
+    ]);
+
+    expect(app(MonitorCheckService::class)->checkMonitor($monitor)['status'])->toBe($status);
+})->with([
+    'administrator' => [true, 'down'],
+    'other account' => [false, 'up'],
+]);
+
+test('only the first 5 MB of an answer are searched', function () {
+    Http::fake(fn () => Http::response('<title>Big</title>'.str_repeat('a', 5 * 1024 * 1024).'the end'));
+    fakeBrowserContentValidation('Big');
+
+    $check = fn (string $expectedContent) => app(MonitorCheckService::class)->checkMonitor(Monitor::factory()->create([
+        'type' => 'website',
+        'url' => 'https://example.com',
+        'method' => 'GET',
+        'enable_content_validation' => true,
+        'expected_content' => $expectedContent,
+    ]))['content_valid'];
+
+    expect($check('<title>Big'))->toBeTrue()
+        ->and($check('the end'))->toBeFalse();
+});

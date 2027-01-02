@@ -22,7 +22,7 @@ class MonitorFactory extends Factory
             'user_id' => User::factory(),
             'name' => fake()->words(2, true),
             'type' => fake()->randomElement(['website', 'ip']),
-            'url' => fake()->url(),
+            'url' => fn (array $attributes) => $attributes['type'] === 'ip' ? fake()->ipv4() : fake()->url(),
             'method' => fake()->randomElement(['GET', 'POST']),
             'headers' => [],
             'parameters' => [],
