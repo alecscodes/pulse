@@ -3,8 +3,10 @@
 use App\Models\Setting;
 use App\Services\Domain\WhoisClient;
 use App\Services\Domain\WhoisParser;
+use Illuminate\Contracts\Process\InvokedProcess;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Str;
 use Pest\Browser\Api\AwaitableWebpage;
 use Pest\Browser\Api\PendingAwaitablePage;
@@ -157,4 +159,17 @@ function consoleMessages(AwaitableWebpage|PendingAwaitablePage $page): array
         ->reject(fn (string $message) => str_starts_with($message, 'Laravel PWA: ServiceWorker registration successful'))
         ->values()
         ->all();
+}
+
+/**
+ * Start a local HTTPS server that runs for as long as the result is kept. With 0 days its certificate has expired.
+ *
+ * @return array{InvokedProcess, string, string} the server, its address and the file to trust
+ */
+function startTlsServer(string $host, int $certificateDays): array
+{
+    $server = Process::start([PHP_BINARY, __DIR__.'/Fixtures/tls-server.php', $host, (string) $certificateDays]);
+    $server->waitUntil(fn (string $type, string $output): bool => str_ends_with($output, ']'));
+
+    return [$server, ...json_decode($server->output())];
 }

@@ -56,6 +56,7 @@ test('registration POST request fails when registration is disabled', function (
         'email' => 'test@example.com',
         'password' => 'password',
         'password_confirmation' => 'password',
+        'terms' => '1',
     ]);
 
     $response->assertSessionHasErrors('email');
@@ -72,6 +73,7 @@ test('registration POST request succeeds when no users exist', function () {
         'email' => 'test@example.com',
         'password' => 'password',
         'password_confirmation' => 'password',
+        'terms' => '1',
     ]);
 
     $response->assertRedirect('/dashboard');
@@ -91,6 +93,7 @@ test('registration is automatically disabled after first user registers', functi
         'email' => 'first@example.com',
         'password' => 'password',
         'password_confirmation' => 'password',
+        'terms' => '1',
     ]);
 
     $response->assertRedirect('/dashboard');
@@ -112,6 +115,7 @@ test('registration POST request succeeds when registration is enabled', function
         'email' => 'newuser@example.com',
         'password' => 'password',
         'password_confirmation' => 'password',
+        'terms' => '1',
     ]);
 
     $response->assertRedirect('/dashboard');
@@ -170,7 +174,7 @@ test('login page does not show register link when registration is disabled', fun
 });
 
 test('the first account becomes the administrator, later ones do not', function () {
-    $payload = ['name' => 'User', 'password' => 'password', 'password_confirmation' => 'password'];
+    $payload = ['name' => 'User', 'password' => 'password', 'password_confirmation' => 'password', 'terms' => '1'];
 
     $this->post('/register', ['email' => 'first@example.com', ...$payload]);
     auth()->logout();

@@ -37,6 +37,7 @@ class CreateNewUser implements CreatesNewUsers
                 Rule::unique(User::class),
             ],
             'password' => $this->passwordRules(),
+            'terms' => ['accepted'],
         ])->validate();
 
         // The first user becomes the administrator

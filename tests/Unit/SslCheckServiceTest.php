@@ -6,38 +6,6 @@ use App\Services\SslCheckResult;
 use App\Services\SslCheckService;
 
 /**
- * Serve a certificate on a local port until the test ends.
- *
- * @return array{int, string} the port and the path of the certificate, to trust it
- */
-function serveCertificate(string $commonName, int $validDays): array
-{
-    $key = openssl_pkey_new(['private_key_bits' => 2048]);
-    $csr = openssl_csr_new(['commonName' => $commonName, 'organizationName' => 'Test CA'], $key, ['digest_alg' => 'sha256']);
-    $certificate = openssl_csr_sign($csr, null, $key, $validDays, ['digest_alg' => 'sha256'], random_int(1, 999999));
-
-    openssl_x509_export($certificate, $certificatePem);
-    openssl_pkey_export($key, $keyPem);
-
-    $path = tempnam(sys_get_temp_dir(), 'pulse-cert');
-    file_put_contents($path, $certificatePem.$keyPem);
-
-    $script = <<<'PHP'
-        $context = stream_context_create(['ssl' => ['local_cert' => $argv[1]]]);
-        $server = stream_socket_server('ssl://127.0.0.1:0', $code, $message, STREAM_SERVER_BIND | STREAM_SERVER_LISTEN, $context);
-        echo parse_url('tcp://'.stream_socket_get_name($server, false), PHP_URL_PORT), "\n";
-        for ($i = 0; $i < 10; $i++) { if ($client = @stream_socket_accept($server, 5)) { fclose($client); } }
-        PHP;
-
-    $process = proc_open([PHP_BINARY, '-r', $script, '--', $path], [1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
-    $port = (int) fgets($pipes[1]);
-
-    test()->servers = [...test()->servers, [$process, $path]];
-
-    return [$port, $path];
-}
-
-/**
  * The service, trusting one more certificate authority.
  */
 function sslServiceTrusting(string $certificatePath): SslCheckService
@@ -53,19 +21,10 @@ function sslServiceTrusting(string $certificatePath): SslCheckService
     };
 }
 
-beforeEach(fn () => $this->servers = []);
-
-afterEach(function () {
-    foreach ($this->servers as [$process, $path]) {
-        proc_terminate($process);
-        unlink($path);
-    }
-});
-
 test('check accepts a trusted certificate and reads its details', function () {
-    [$port, $path] = serveCertificate('localhost', 90);
+    [$server, $url, $path] = startTlsServer('localhost', 90);
 
-    $result = sslServiceTrusting($path)->check("https://localhost:{$port}/path?query=1");
+    $result = sslServiceTrusting($path)->check("{$url}/path?query=1");
 
     expect($result->status)->toBe(SslStatus::Valid)
         ->and($result->error)->toBeNull()
@@ -75,10 +34,10 @@ test('check accepts a trusted certificate and reads its details', function () {
 });
 
 test('check reports an expired certificate with its date', function () {
-    [$port, $path] = serveCertificate('localhost', 0);
+    [$server, $url, $path] = startTlsServer('localhost', 0);
     sleep(1);
 
-    $result = sslServiceTrusting($path)->check("https://localhost:{$port}");
+    $result = sslServiceTrusting($path)->check($url);
 
     expect($result->status)->toBe(SslStatus::Expired)
         ->and($result->error)->toBe('Certificate has expired')
@@ -87,9 +46,9 @@ test('check reports an expired certificate with its date', function () {
 });
 
 test('check reports a certificate nobody trusts', function () {
-    [$port] = serveCertificate('localhost', 90);
+    [$server, $url] = startTlsServer('localhost', 90);
 
-    $result = (new SslCheckService)->check("https://localhost:{$port}");
+    $result = (new SslCheckService)->check($url);
 
     expect($result->status)->toBe(SslStatus::Invalid)
         ->and($result->error)->toContain('not trusted')
@@ -97,9 +56,9 @@ test('check reports a certificate nobody trusts', function () {
 });
 
 test('check reports a certificate for another host', function () {
-    [$port, $path] = serveCertificate('other.test', 90);
+    [$server, $url, $path] = startTlsServer('other.test', 90);
 
-    $result = sslServiceTrusting($path)->check("https://localhost:{$port}");
+    $result = sslServiceTrusting($path)->check($url);
 
     expect($result->status)->toBe(SslStatus::Invalid)
         ->and($result->error)->toBe('Certificate was issued for another host');

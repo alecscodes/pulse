@@ -43,6 +43,7 @@
   - [Code Quality](#code-quality)
   - [Frontend Development](#frontend-development)
 - [License](#-license)
+- [Disclaimer](#️-disclaimer)
 - [Support](#-support)
 
 ---
@@ -344,13 +345,15 @@ npm run build            # Build for production
 
 ## 📄 License
 
-This project is open-sourced software licensed under the [MIT License](LICENSE).
+Anyone may use, change and share this project free of charge, at home or at work. **Nobody may sell it** or charge money for it, including paid hosting or support: [MIT License with the Commons Clause](LICENSE).
 
 ---
 
 ## ⚠️ Disclaimer
 
-Pulse is provided **"as is"** without warranty of any kind. For critical services, always maintain backup monitoring systems to ensure continuous uptime tracking.
+Pulse is provided **"as is"**, without warranty of any kind. You use it at your own risk, and the authors are not liable for any loss or damage, to the maximum extent permitted by law. For critical services, always keep a second monitoring system.
+
+By installing or running it, you confirm that you have read and accept the [disclaimer](DISCLAIMER.md) and the license, and that you have checked the code yourself. If you do not agree, do not use it.
 
 ---
 

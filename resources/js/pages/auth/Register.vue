@@ -2,9 +2,11 @@
 import InputError from '@/components/InputError.vue';
 import TextLink from '@/components/TextLink.vue';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Spinner } from '@/components/ui/spinner';
+import { GITHUB_REPO_URL } from '@/lib/constants';
 import { login } from '@/routes';
 import { store } from '@/routes/register';
 import { Form, Head } from '@inertiajs/vue3';
@@ -78,6 +80,31 @@ defineOptions({
                     placeholder="Confirm password"
                 />
                 <InputError :message="errors.password_confirmation" />
+            </div>
+
+            <div class="grid gap-2">
+                <div class="flex items-start gap-3">
+                    <Checkbox id="terms" name="terms" required />
+                    <Label for="terms" class="block leading-normal font-normal">
+                        I have read the
+                        <a
+                            :href="`${GITHUB_REPO_URL}/blob/main/LICENSE`"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            class="font-semibold underline underline-offset-4 hover:decoration-2"
+                            >license</a
+                        >
+                        and the
+                        <a
+                            :href="`${GITHUB_REPO_URL}/blob/main/DISCLAIMER.md`"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            class="font-semibold underline underline-offset-4 hover:decoration-2"
+                            >disclaimer</a
+                        >, I have checked the code, and I accept them
+                    </Label>
+                </div>
+                <InputError :message="errors.terms" />
             </div>
 
             <Button
