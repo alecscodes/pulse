@@ -319,3 +319,28 @@ test('the summary says in words how much time is left', function (int $days, str
     [1, 'expires tomorrow (2026-09-24)'],
     [2, 'expires in 2 days (2026-09-25)'],
 ]);
+
+test('three subdomains of a renewed .it domain are not mentioned, and of an expired one are one line', function (string $status, int $messages) {
+    fakeRdap([]);
+    fakeWhois([
+        'whois.iana.org it' => 'whois: whois.nic.it',
+        'whois.nic.it example.it' => "Domain: example.it\nStatus: {$status}\nExpire Date: 2026-09-19",
+    ]);
+
+    // As the version before 2027 left them: with a date, without a domain.
+    foreach (['www', 'app', 'cloud'] as $subdomain) {
+        Monitor::factory()->create(['type' => 'website', 'url' => "http://{$subdomain}.example.it", 'domain_expires_at' => '2026-09-19']);
+    }
+
+    $this->artisan('notifications:digest')->assertSuccessful();
+
+    expect(telegramMessages())->toHaveCount($messages);
+
+    if ($messages === 1) {
+        expect(telegramMessages()[0])->toContain('<b>example.it</b> expired 4 days ago (2026-09-19)')
+            ->and(substr_count(telegramMessages()[0], '•'))->toBe(1);
+    }
+})->with([
+    'renewed' => ['ok / autoRenewPeriod', 0],
+    'expired' => ['inactive / noRegistrar', 1],
+]);

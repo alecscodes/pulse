@@ -174,6 +174,15 @@ test('the grace period after an automatic renewal is not an expired domain', fun
     expect(app(DomainExpirationService::class)->lookup('example.com')->status)->toBe(DomainStatus::Registered);
 });
 
+test('a registry that renews a domain before it moves the date is understood over rdap too', function () {
+    $this->travelTo('2026-09-23 09:00');
+    fakeRdap(['example.com' => rdapAnswer('2026-09-20T04:00:00Z', ['auto renew period', 'active'])]);
+
+    expect(app(DomainExpirationService::class)->lookup('example.com'))
+        ->status->toBe(DomainStatus::Registered)
+        ->expiresAt->toDateString()->toBe('2027-09-20');
+});
+
 test('a short rate limit is waited out', function () {
     Sleep::fake();
     Http::fake([

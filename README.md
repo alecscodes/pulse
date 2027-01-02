@@ -233,6 +233,7 @@ Pulse looks up the expiration date of every monitored domain daily:
 - Asks the registry over RDAP, then over WHOIS (outgoing port 43) when RDAP has no date
 - Finds the registered domain on its own (`shop.example.co.uk` → `example.co.uk`)
 - Keeps the last known date when a lookup fails
+- Knows that `.it` domains renew on their expiration date, although the registry keeps showing the old one for 15 days
 - Some registries, such as `.de` and `.eu`, do not publish the date: enter it in the monitor form to be reminded anyway
 
 **Manual check:**
