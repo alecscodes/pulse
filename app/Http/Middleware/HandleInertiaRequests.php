@@ -44,15 +44,11 @@ class HandleInertiaRequests extends Middleware
     {
         return [
             ...parent::share($request),
-            'name' => config('app.name'),
             'auth' => [
                 'user' => $request->user(),
             ],
             // Asks an administrator's browser for its timezone until one is set.
             'needsTimezone' => $request->user()?->is_admin && Setting::get('timezone') === null,
-            'flash' => [
-                'updateResult' => $request->session()->get('updateResult'),
-            ],
             'watchlist' => fn () => $request->user() === null ? [] : $this->watchlist($request->user()),
             'digestHour' => $request->user()?->is_admin && app(TelegramNotificationService::class)->isConfigured()
                 ? ExpiryDigestService::hour()

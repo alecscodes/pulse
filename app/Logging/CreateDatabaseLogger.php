@@ -8,6 +8,9 @@ use Monolog\Logger as MonologLogger;
 
 class CreateDatabaseLogger
 {
+    /**
+     * Create a logger that writes to the database.
+     */
     public function __invoke(array $config): Logger
     {
         $logger = new MonologLogger('database');
