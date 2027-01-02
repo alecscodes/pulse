@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\AddSecurityHeaders;
 use App\Http\Middleware\BlockBots;
 use App\Http\Middleware\CheckBannedIp;
 use App\Http\Middleware\CloudflareClientIp;
@@ -21,7 +22,7 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        $middleware->append(CloudflareClientIp::class);
+        $middleware->append([CloudflareClientIp::class, AddSecurityHeaders::class]);
         $middleware->encryptCookies(except: ['appearance']);
 
         $middleware->web(prepend: [
